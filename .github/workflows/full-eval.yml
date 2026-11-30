@@ -27,6 +27,12 @@ on:
       judge_model:
         description: "Judge model instead of the default (gemma-4-31b-it); must differ from the generator (D4); empty = default"
         default: ""
+      threshold:
+        description: "Distance threshold to evaluate instead of the shipped one (e.g. 0.38, PLAN.md M3b); empty = shipped"
+        default: ""
+      k:
+        description: "Passages retrieved (k) instead of the shipped value; empty = shipped"
+        default: ""
 
 concurrency:
   group: full-eval
@@ -46,12 +52,16 @@ jobs:
       GEN_MODEL_OVERRIDE: ${{ inputs.gen_model }}
       JUDGE_MODEL_OVERRIDE: ${{ inputs.judge_model }}
       RUN_JUDGE: ${{ inputs.judge }}
+      THRESHOLD_OVERRIDE: ${{ inputs.threshold }}
+      K_OVERRIDE: ${{ inputs.k }}
     steps:
       - name: Require the API key
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then echo "::error::Add the GEMINI_API_KEY repository secret first."; exit 1; fi
           case "$MAX_CALLS$JUDGE_MAX_CALLS" in (*[!0-9]*|'') echo "::error::max calls must be whole numbers"; exit 1;; esac
           case "$GEN_MODEL_OVERRIDE$JUDGE_MODEL_OVERRIDE" in (*[!a-z0-9.-]*) echo "::error::model names use only lowercase letters, digits, dots and dashes"; exit 1;; esac
+          case "$THRESHOLD_OVERRIDE" in (''|0.[0-9]|0.[0-9][0-9]|0.[0-9][0-9][0-9]) ;; (*) echo "::error::threshold must look like 0.38"; exit 1;; esac
+          case "$K_OVERRIDE" in (''|[1-9]) ;; (*) echo "::error::k must be a whole number from 1 to 9"; exit 1;; esac
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
@@ -70,10 +80,21 @@ jobs:
             echo "INSURANCE_RAG_JUDGE_MODEL=$JUDGE_MODEL_OVERRIDE" >> "$GITHUB_ENV"
             export INSURANCE_RAG_JUDGE_MODEL="$JUDGE_MODEL_OVERRIDE"
           fi
+          # Retrieval settings (M3b): answers whose passages are unchanged at
+          # the new setting are reused from the cache, so only the rest cost calls.
+          if [ -n "$THRESHOLD_OVERRIDE" ]; then
+            echo "INSURANCE_RAG_THRESHOLD=$THRESHOLD_OVERRIDE" >> "$GITHUB_ENV"
+            export INSURANCE_RAG_THRESHOLD="$THRESHOLD_OVERRIDE"
+          fi
+          if [ -n "$K_OVERRIDE" ]; then
+            echo "INSURANCE_RAG_K=$K_OVERRIDE" >> "$GITHUB_ENV"
+            export INSURANCE_RAG_K="$K_OVERRIDE"
+          fi
           python - <<'PY'
           import os, sys
           from src import judge as jd, rag_pipeline as rp
-          line = f"Generator: `{rp.GEN_MODEL}`; judge: `{jd.JUDGE_MODEL}`"
+          line = (f"Generator: `{rp.GEN_MODEL}`; judge: `{jd.JUDGE_MODEL}`; "
+                  f"threshold {rp.DISTANCE_THRESHOLD}, k {rp.K_DEFAULT}")
           print(line)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
               fh.write(line + "\n\n")

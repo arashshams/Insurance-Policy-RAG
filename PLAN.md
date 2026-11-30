@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-11-30 (M3a retrieval sweep on branch `m3a-retrieval-sweep`; see "Where we are")
+Last updated: 2026-11-30 (M3a done: sweep favours threshold 0.38, k 4; M3b on branch `m3b-answer-reuse`; see "Where we are")
 
 ---
 
@@ -102,12 +102,8 @@ Last updated: 2026-11-30 (M3a retrieval sweep on branch `m3a-retrieval-sweep`; s
   `INSURANCE_RAG_PRIMARY_TIMEOUT` a little (it must stay within the API's
   overall time budget, D19).
 - **Next items (propose plans first):**
-  1. M3 (owner approved the plan, 2026-11-30): M3a retrieval sweep (branch
-     `m3a-retrieval-sweep`; owner runs `make sweep`), then M3b (real
-     evaluation of the shortlist; answer reuse across settings), then M3c
-     (MLflow for every eval run; write-up). It targets the 3 threshold
-     misses (0.370-0.388) without losing the guardrail (should-abstain
-     items down to 0.316).
+  1. M3b: full-eval at threshold 0.38 (see M3b), compare, decide; then M3c
+     (MLflow for every eval run; write-up).
   2. Prompt work on over-refusal (4 model misses), measured with eval set
      v2.1; judge prompt v2 (overgeneralization check), validated against
      the hand scores.
@@ -468,9 +464,9 @@ README traces to a committed report.
   `actions/upload-artifact@v6` (Node 24). `actions/cache@v4` unchanged
   (not flagged; its releases page couldn't be checked).
 
-### M3. Experiment tracking with MLflow — `[~]` (M3a on branch `m3a-retrieval-sweep`)
+### M3. Experiment tracking with MLflow — `[~]` (M3a done, PR #47; M3b on branch `m3b-answer-reuse`)
 
-**M3a — retrieval-only sweep.** `[~]`
+**M3a — retrieval-only sweep.** `[x]` (PR #47; owner ran it 2026-11-30)
 - [x] `src/sweep.py` (`make sweep`): ranks each question's nearest 8
   passages once (embedding calls only, cached in
   `eval/questions_v2_retrieval.json`, git-ignored), then filters that
@@ -486,13 +482,38 @@ README traces to a committed report.
   `retrieval-sweep`, one parent run per sweep and a nested run per
   setting, with the files as artifacts. Local SQLite store in `mlruns/`;
   `make mlflow-ui`.
-- [ ] Owner: `pip install -r requirements-dev.txt`, `make sweep` (65
-  embedding calls once), commit the report/CSV/chart, share the shortlist.
+- [x] Owner ran `make sweep` (65 embedding calls). Baseline check 65/65.
+  Result, k = 4 (k doesn't change which questions are blocked: that
+  depends only on the closest passage):
 
-**M3b — real evaluation of the shortlisted settings** (next). It needs
-answers reused when a question's passages are unchanged: today the answer
-cache key includes the threshold and k, so any other setting would re-ask
-all 65 questions.
+  | threshold | answerable blocked (of 47) | should-abstain reaching the model (of 18) | evidence recall@4 |
+  |---|---|---|---|
+  | 0.36 | 5 | 3 | 85% |
+  | 0.37 (shipped) | 3 | 7 | 90% |
+  | **0.38** | **1** (`para_03`) | **7** (none new) | **95%** |
+  | 0.39 | 0 | 8 (`near_08`) | 95% |
+  | 0.42 | 0 | 10 | 97% |
+
+  Shortlist: 0.38 / k 4 (16 new generation calls). Report, CSV and chart:
+  `eval/reports/sweep_v2.1_2026-11-30.*` (committed with M3b); MLflow
+  experiment `retrieval-sweep`, 46 runs.
+- Windows note: Smart App Control blocked SQLAlchemy's compiled extension
+  ("DLL load failed ... Application Control policy"); fixed by reinstalling
+  SQLAlchemy as pure Python (README). The sweep reported this as "MLflow
+  isn't installed"; M3b fixes the message.
+
+**M3b — real evaluation of the shortlisted settings.** `[~]` (branch
+`m3b-answer-reuse`)
+- [x] Answer reuse across settings: a cached answer is reused when the
+  question's passages at the new setting are the same, checked from its
+  cached ranked candidates (no API call); records now store threshold, k
+  and embedding model. Report-name suffix for overridden settings
+  (`v2.1_<date>_t0.38_k4.md`). full-eval inputs `threshold` and `k`.
+- [x] Sweep: real MLflow errors are shown (not "isn't installed").
+- [ ] Owner: full-eval with `gen_model` empty (3.6), `threshold` 0.38,
+  judge on: about 16 new answers, the rest reused; then compare its report
+  with `v2.1_2026-11-24.md` and decide (a change ships as a small PR +
+  deploy).
 
 **M3c — MLflow for every `make eval`** (settings, prompt fingerprint,
 metrics, report as artifact), then a write-up of the chosen setting.
@@ -866,3 +887,11 @@ sections. 2–3 resume bullets, describing only what was built.
   MLflow parent + nested runs), `make sweep` / `make mlflow-ui`, MLflow
   3.18.0 in requirements-dev (resolves with the runtime pins), README
   section, 7 offline tests (183 pass).
+- **2026-11-30 — M3a run; M3b built.** Owner ran `make sweep`: baseline
+  check 65/65; 0.38 / k 4 unblocks `para_08`, `span_03` with no extra
+  out-of-scope question reaching the model (0.39 would add `near_08`); k
+  doesn't change blocking. MLflow logged 46 runs after a Windows fix
+  (pure-Python SQLAlchemy). Branch `m3b-answer-reuse`: reuse of cached
+  answers whose passages are unchanged, settings suffix for experiment
+  reports, full-eval `threshold` / `k` inputs, clearer MLflow errors,
+  README notes; 4 offline tests (187 pass).

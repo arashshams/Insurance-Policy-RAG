@@ -243,6 +243,17 @@ Evaluation runs are sequential and paced to stay within free-tier limits, and no
 - **Outputs:** a report, CSV and chart in `eval/reports/sweep_<set version>_<date>.*`, plus a shortlist of settings worth evaluating for real.
 - **MLflow:** every setting is also logged as a run, stored locally in `mlruns/` (git-ignored). Compare them with `make mlflow-ui`.
 
+On Windows with Smart App Control (or a similar policy), MLflow can fail with "DLL load failed … An Application Control policy has blocked this file", which Windows reports about SQLAlchemy's compiled speed-ups. Reinstall SQLAlchemy as pure Python:
+
+```bash
+DISABLE_SQLALCHEMY_CEXT=1 pip install --force-reinstall --no-deps --no-binary sqlalchemy sqlalchemy==2.1.9
+```
+
+**Evaluating a setting for real.** `INSURANCE_RAG_THRESHOLD=0.38 make eval` (or the full-eval workflow's `threshold` / `k` inputs) runs the evaluation at another setting:
+
+- **Answers are reused:** a cached answer is reused when the question's passages at the new setting are exactly the same, checked from its cached ranking with no API call. Only questions whose passages change are asked again.
+- **The report is kept separate:** it gets a suffix such as `_t0.38_k4`, so it never replaces the report for the shipped setting.
+
 ### Continuous integration
 
 Every push and PR runs lint and the offline test suite (no API key: embeddings and generation are faked). On top of that, quality is checked against the real model:
