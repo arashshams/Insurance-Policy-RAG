@@ -2,3 +2,7 @@
 #   pip install -r requirements.txt -r requirements-dev.txt
 pytest==8.3.3
 ruff==0.6.9
+
+# Experiment tracking (PLAN.md M3, src/sweep.py): local only, not used by the
+# app or the API image. Checked to resolve with the pins in requirements.txt.
+mlflow==3.18.0

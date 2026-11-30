@@ -108,6 +108,7 @@ src/
   eval_metrics.py                   # judge-free metrics (abstention, retrieval, citations)
   eval_report.py                    # markdown report + metrics JSON per run
   judge.py                          # LLM judge: faithfulness + correctness, human agreement
+  sweep.py                          # threshold/k retrieval sweep, logged to MLflow
   eval_set.py                       # validates eval sets, renders review tables
   guardrails.py                     # rate limiting + idle-upload cleanup
 eval/
@@ -130,7 +131,7 @@ data/
 Makefile                            # setup / test / lint / eval / run-app / run-api
 PLAN.md                             # upgrade roadmap, decisions and progress log
 requirements.txt                    # pinned runtime dependencies
-requirements-dev.txt                # pinned test + lint tools
+requirements-dev.txt                # pinned test + lint tools, MLflow
 ruff.toml                           # lint configuration
 ```
 
@@ -227,6 +228,20 @@ make eval-v1     # python -m src.evaluate --questions notebooks/eval/eval_questi
 Answers are cached (`eval/questions_v2_results.json`; `notebooks/eval/eval_results.json` for v1; both git-ignored), so a re-run only re-scores. A full v2 run costs 65 embedding calls and at most 65 generation calls (questions stopped by the threshold skip generation). The Gemini free tier currently allows only about 20 generation requests per day per project, so a full run can take a few days: when the daily quota runs out, the harness stops at once with a message saying how many questions are done, and the next `make eval` continues from the cache. To leave quota for the live demo, cap a run with `make eval ARGS="--max-calls 10"`.
 
 Evaluation runs are sequential and paced to stay within free-tier limits, and no real policy facts are committed.
+
+### Tuning the threshold and k
+
+`make sweep` (`python -m src.sweep`) measures how the distance threshold and k (passages retrieved) trade off, without generation calls:
+
+- **One embedding pass:** each question's nearest passages are retrieved once and cached.
+- **Every combination is a filter over that ranking:** thresholds 0.34–0.42 and k from 2 to 6, so trying more settings costs nothing.
+- **Measured for each setting:**
+  - how many answerable questions the threshold would block;
+  - how many out-of-scope questions would reach the model (and so rely on its refusal);
+  - evidence recall@k;
+  - how many new generation calls a real evaluation of that setting would need.
+- **Outputs:** a report, CSV and chart in `eval/reports/sweep_<set version>_<date>.*`, plus a shortlist of settings worth evaluating for real.
+- **MLflow:** every setting is also logged as a run, stored locally in `mlruns/` (git-ignored). Compare them with `make mlflow-ui`.
 
 ### Continuous integration
 
