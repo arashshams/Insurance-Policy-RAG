@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-11-27 (main model `gemini-3.6-flash` live, D21; next: M3, propose the plan first; see "Where we are")
+Last updated: 2026-11-30 (M3a retrieval sweep on branch `m3a-retrieval-sweep`; see "Where we are")
 
 ---
 
@@ -102,9 +102,12 @@ Last updated: 2026-11-27 (main model `gemini-3.6-flash` live, D21; next: M3, pro
   `INSURANCE_RAG_PRIMARY_TIMEOUT` a little (it must stay within the API's
   overall time budget, D19).
 - **Next items (propose plans first):**
-  1. M3: MLflow tracking + threshold/k sweep (D5, D6) on the cached
-     answers. It targets the 3 threshold misses (0.370-0.388) without
-     losing the guardrail (should-abstain items down to 0.316).
+  1. M3 (owner approved the plan, 2026-11-30): M3a retrieval sweep (branch
+     `m3a-retrieval-sweep`; owner runs `make sweep`), then M3b (real
+     evaluation of the shortlist; answer reuse across settings), then M3c
+     (MLflow for every eval run; write-up). It targets the 3 threshold
+     misses (0.370-0.388) without losing the guardrail (should-abstain
+     items down to 0.316).
   2. Prompt work on over-refusal (4 model misses), measured with eval set
      v2.1; judge prompt v2 (overgeneralization check), validated against
      the hand scores.
@@ -302,8 +305,8 @@ Shipped demo index, `gemini-flash-latest`, eval set v1 (12 in + 6 out):
 | D18 | **Deploy the API to Google Cloud Run** (`us-central1`), from source with one command from the owner's machine (`make deploy`, Cloud Build builds the `Dockerfile`): min 0 / max 1 instance, 1 GiB, Gemini key and API token from Secret Manager, public URL with the app's bearer token required for `/ask`. Slim image from `requirements-api.txt` (same pins as `requirements.txt`, test-enforced), non-root, index opened at startup. CI builds and starts the image with no key on relevant PRs. Deploy from GitHub Actions (Workload Identity Federation) deferred. | Checked free tiers (2026-11-02): Cloud Run's free tier (2M requests/month + CPU/memory time, request-based billing, nothing charged while idle) fits a demo and runs the same container; Render's free tier sleeps after 15 min (~1 min wake), has 512 MB and may suspend services that call external APIs heavily; Fly.io has no free tier for new accounts; Hugging Face Docker Spaces terms for free accounts were unclear. Cost: a billing account is required; image storage above Artifact Registry's free 0.5 GB costs cents. | Decided (owner, 2026-11-02) |
 | D15 | **Pin the generator model** (`gemini-3.8-flash`) instead of the `gemini-flash-latest` alias. Cached answers no longer expire for a pinned model (14 days only for an alias). Upgrades are deliberate: evaluate the new model via `INSURANCE_RAG_GEN_MODEL`, compare reports, then change the default (README "Upgrading the model"). A weekly CI job (M2) lists the models the key can use and opens an issue when the pinned model disappears or a newer Flash appears. | Every reported number describes one model; the guardrail's model-refusal layer depends on the generator's behaviour, so a silent switch could change it unmeasured; an alias also forced re-asking all answers every 14 days, wiping judge and human scores. Cost: the app breaks if the pinned model is retired before it is bumped, hence the weekly check. | Decided (owner, 2026-10-28) |
 | D14 | Judge design: one call per item scores **faithfulness** (vs the retrieved passages) and **correctness** (vs the reference answer) on a **0–2** scale; only answered answer/defer items with the right behaviour are judged; prompt is a versioned file whose name + hash are in the cache key; **separate `make judge` step** with its own cache; "strict pass" = judge-free pass + both scores 2; human check on ~20 stratified items with exact / within-one / quadratic-weighted kappa, counted only for the answer the human scored (answer hash). | Few levels give steadier judge scores and an easier human sheet; separate steps keep the generator's and judge's quotas and caches independent; hashes make every score traceable and stale human scores visible. | Decided (owner, 2026-10-28) |
-| D5 | MLflow **wraps the existing harness** (logs its config + metrics) instead of a second eval path. | Rule 4 / single source of metrics. | Proposed (part of M3 plan) |
-| D6 | Threshold/k sweeps reuse cached query embeddings and passage distances; only configurations that change what is retrieved need new generation calls. | Stay inside free-tier limits. | Proposed (part of M3 plan) |
+| D5 | MLflow **wraps the existing harness** (logs its config + metrics) instead of a second eval path. | Rule 4 / single source of metrics. | Decided (owner approved the M3 plan, 2026-11-30); local SQLite store in `mlruns/`, not in CI or the API image. |
+| D6 | Threshold/k sweeps reuse cached query embeddings and passage distances; only configurations that change what is retrieved need new generation calls. | Stay inside free-tier limits. | Decided (2026-11-30): M3a caches each question's nearest 8 passages and makes no generation calls; M3b answers only changed questions. |
 | D7 | Lint with **ruff** (pinned in `requirements-dev.txt`), config in `ruff.toml`; notebooks excluded from lint. | Fast, one tool; notebooks contain Colab shell/magic lines. | Done in M0 |
 | D8 | Questions whose answer the policy defers to the Schedule of Benefits (not in the document) have behaviour **`defer`**: the correct answer says the amount is in the Schedule of Benefits and cites that passage; "I don't know" counts as wrong. | More helpful than abstaining, and it's a real case (v1's original `in_02`). | Decided (owner, 2026-10-26) |
 | D10 | **Recall@k is measured on evidence phrases**, not on `expected_pages`: the share of an item's evidence phrases inside the retrieved chunks (after and before the threshold). Page hit@k uses `expected_pages`. | `expected_pages` lists acceptable pages (any one may hold the answer), so recall against all of them would penalize correct retrievals; every evidence phrase is text the answer needs. | Done in M1b |
@@ -465,7 +468,36 @@ README traces to a committed report.
   `actions/upload-artifact@v6` (Node 24). `actions/cache@v4` unchanged
   (not flagged; its releases page couldn't be checked).
 
-### M3. Experiment tracking with MLflow — `[ ]`
+### M3. Experiment tracking with MLflow — `[~]` (M3a on branch `m3a-retrieval-sweep`)
+
+**M3a — retrieval-only sweep.** `[~]`
+- [x] `src/sweep.py` (`make sweep`): ranks each question's nearest 8
+  passages once (embedding calls only, cached in
+  `eval/questions_v2_retrieval.json`, git-ignored), then filters that
+  ranking for every threshold (0.34-0.42) x k (2-6).
+- [x] Each setting is measured on: answerable blocked, should-abstain
+  reaching the model (and newly reaching it vs the baseline), evidence
+  recall@k, page hit@k, and the new generation calls a real evaluation
+  would cost. Report, CSV and trade-off chart go in
+  `eval/reports/sweep_<version>_<date>.*`, with a shortlist for M3b. A
+  baseline check compares (0.37, 4) with the passages the cached answers
+  retrieved.
+- [x] MLflow (`mlflow==3.18.0` in requirements-dev only): experiment
+  `retrieval-sweep`, one parent run per sweep and a nested run per
+  setting, with the files as artifacts. Local SQLite store in `mlruns/`;
+  `make mlflow-ui`.
+- [ ] Owner: `pip install -r requirements-dev.txt`, `make sweep` (65
+  embedding calls once), commit the report/CSV/chart, share the shortlist.
+
+**M3b — real evaluation of the shortlisted settings** (next). It needs
+answers reused when a question's passages are unchanged: today the answer
+cache key includes the threshold and k, so any other setting would re-ask
+all 65 questions.
+
+**M3c — MLflow for every `make eval`** (settings, prompt fingerprint,
+metrics, report as artifact), then a write-up of the chosen setting.
+
+Original scope:
 
 - Log each configuration (chunk size, overlap, k, threshold, embedding and
   generation models, prompt version, eval set version) with the full eval
@@ -828,3 +860,9 @@ sections. 2–3 resume bullets, describing only what was built.
   the new models; first `/ask` answered by the backup (3.6 slower than its
   8 s first attempt at that moment); Streamlit app rebooted and answering.
   Next: M3 (plan first).
+- **2026-11-30 — M3 plan approved; M3a built.** Branch
+  `m3a-retrieval-sweep`: `src/sweep.py` (rankings cached once, every
+  threshold x k is a filter; report, CSV, chart, shortlist, baseline check;
+  MLflow parent + nested runs), `make sweep` / `make mlflow-ui`, MLflow
+  3.18.0 in requirements-dev (resolves with the runtime pins), README
+  section, 7 offline tests (183 pass).

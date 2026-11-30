@@ -40,3 +40,9 @@ Thumbs.db
 notebooks/eval/eval_results.json
 eval/*_results.json
 eval/*_judge.json
+eval/*_retrieval.json
+
+# --- MLflow (local experiment tracking, PLAN.md M3) ---
+mlruns/
+mlflow.db
+mlartifacts/

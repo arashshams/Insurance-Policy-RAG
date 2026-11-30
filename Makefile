@@ -9,7 +9,7 @@
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
+.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet sweep mlflow-ui model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
 
 help: ## Show targets and the command each one runs
 	@echo "Targets (plain command in brackets):"
@@ -22,6 +22,8 @@ help: ## Show targets and the command each one runs
 	@echo "  model-check    pinned models still available? newer? [python -m src.model_check]"
 	@echo "  judge          LLM-judge cached answers (GEMINI_API_KEY) [python -m src.judge]"
 	@echo "  judge-sheet    human scoring sheet for the judge     [python -m src.judge --sheet]"
+	@echo "  sweep          threshold/k retrieval sweep + MLflow  [python -m src.sweep]"
+	@echo "  mlflow-ui      open the MLflow runs on :5000          [python -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db]"
 	@echo "  eval-set       validate eval set, rebuild review    [python -m src.eval_set]"
 	@echo "  run-app        Streamlit app on :8501               [python -m streamlit run app/streamlit_app.py]"
 	@echo "  run-api        FastAPI backend on :8000             [python -m uvicorn api.main:app --reload]"
@@ -62,6 +64,14 @@ judge:
 
 judge-sheet:
 	$(PYTHON) -m src.judge --sheet $(ARGS)
+
+# Retrieval-only sweep over threshold and k (PLAN.md M3a): embedding calls
+# only, once per question; results in eval/reports/ and MLflow (mlruns/).
+sweep:
+	$(PYTHON) -m src.sweep $(ARGS)
+
+mlflow-ui:
+	$(PYTHON) -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db
 
 # Validate eval/questions_v2.json and regenerate eval/questions_v2_review.md.
 eval-set:
