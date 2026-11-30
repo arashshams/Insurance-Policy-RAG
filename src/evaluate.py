@@ -78,6 +78,15 @@ REPORTS_DIR = REPO_ROOT / "eval" / "reports"
 KNOWN_FAILURES_DIR = REPO_ROOT / "eval" / "known_failures"
 
 
+def settings_suffix() -> str:
+    """Report-name suffix when the threshold or k is overridden for an
+    experiment (INSURANCE_RAG_THRESHOLD / INSURANCE_RAG_K), so such a report
+    never replaces the one for the shipped setting."""
+    if os.environ.get("INSURANCE_RAG_THRESHOLD") or os.environ.get("INSURANCE_RAG_K"):
+        return f"_t{rp.DISTANCE_THRESHOLD:g}_k{rp.K_DEFAULT}"
+    return ""
+
+
 def known_failures_for(model: str) -> set[str]:
     path = KNOWN_FAILURES_DIR / f"{model}.txt"
     return set(es.load_subset(path)) if path.exists() else set()
@@ -132,6 +141,36 @@ def _cache_key(q: dict, index_label: str) -> str:
         str(rp.DISTANCE_THRESHOLD), str(rp.K_DEFAULT),
     ])
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _retrieved_at(candidates: list[dict], threshold: float, k: int) -> list[str]:
+    """What the pipeline passes to the model at (threshold, k), from a cached
+    answer's ranked candidates: the top k, minus anything farther than the
+    threshold (rag_pipeline._apply_threshold keeps an unknown distance)."""
+    return [c["id"] for c in candidates[:k]
+            if c.get("distance") is None or c["distance"] <= threshold]
+
+
+def find_reusable(q: dict, cache: dict, index_label: str, pipeline_fp: str,
+                  threshold: float | None = None, k: int | None = None) -> tuple[str, dict] | None:
+    """A cached answer to the same question that the model would also give at
+    this (threshold, k): same question, index, models and pipeline, and the
+    same passages in the same order (PLAN.md M3b, D6). Its ranked candidates
+    tell which passages this setting would retrieve, so no API call is needed
+    to check. Returns (key, record) or None."""
+    threshold = rp.DISTANCE_THRESHOLD if threshold is None else threshold
+    k = rp.K_DEFAULT if k is None else k
+    for key, rec in cache.items():
+        cands = rec.get("candidates")
+        if (rec.get("id") != q["id"] or rec.get("question") != q["question"]
+                or rec.get("index") != index_label or rec.get("model") != rp.GEN_MODEL
+                or rec.get("embed_model", rp.EMBED_MODEL) != rp.EMBED_MODEL
+                or rec.get("pipeline") != pipeline_fp or rec.get("reused_from")
+                or not isinstance(cands, list) or len(cands) < k):
+            continue
+        if _retrieved_at(cands, threshold, k) == list(rec.get("retrieved_ids") or []):
+            return key, rec
+    return None
 
 
 def _normalize_result(out, idk: str) -> dict:
@@ -196,7 +235,8 @@ def _record_from_result(q: dict, res: dict, index_label: str, now: float,
         "finish_reason": res.get("finish_reason"),
         "generation_calls": _generation_calls(res),
         "pipeline": pipeline_fp,
-        "index": index_label, "model": rp.GEN_MODEL,
+        "index": index_label, "model": rp.GEN_MODEL, "embed_model": rp.EMBED_MODEL,
+        "threshold": rp.DISTANCE_THRESHOLD, "k": rp.K_DEFAULT,
         "model_resolved": res.get("model_resolved"),
         "evaluated_at": now,
     }
@@ -282,7 +322,7 @@ def run_eval(
     max_age_s = None if max_age_days is None else max_age_days * 86400
     records: list[dict] = []
     items = es.items_of(qset)
-    calls = new = 0
+    calls = new = reused = 0
     pipeline_fp = rp.pipeline_fingerprint()
     stop_reason: str | None = None
     retry_after_s: float | None = None
@@ -299,6 +339,15 @@ def run_eval(
                 rec["pipeline"] = pipeline_fp
                 if save_cache:
                     save_cache(cache)
+        elif (donor := find_reusable(q, cache, index_label, pipeline_fp)) is not None:
+            # Same question, same passages at this setting: the model's answer
+            # would be the same, so reuse it instead of asking again (D6).
+            rec = {**donor[1], "reused_from": donor[0], "generation_calls": 0,
+                   "threshold": rp.DISTANCE_THRESHOLD, "k": rp.K_DEFAULT}
+            cache[key] = rec
+            reused += 1
+            if save_cache:
+                save_cache(cache)
         else:
             if stop_reason is None and max_calls is not None and calls >= max_calls:
                 stop_reason = f"reached --max-calls {max_calls}."
@@ -325,6 +374,9 @@ def run_eval(
         records.append(rec)
         log(_log_line(rec))
 
+    if reused:
+        log(f"Reused {reused} cached answer(s) whose passages are the same at this setting "
+            f"(threshold {rp.DISTANCE_THRESHOLD}, k {rp.K_DEFAULT}); no API calls for them.")
     if skipped:
         raise EvalIncomplete(stop_reason or "stopped.", done=len(records), total=len(items),
                              new=new, calls=calls, skipped_ids=skipped,
@@ -707,7 +759,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.pdf:
             report_path = results_path.with_name(results_path.stem + f"_report_{today}.md")
         else:
-            report_path = REPORTS_DIR / f"{version}_{today}.md"
+            report_path = REPORTS_DIR / f"{version}_{today}{settings_suffix()}.md"
         meta = {
             "date": today,
             # relative, forward slashes: no local user paths in committed reports

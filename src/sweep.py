@@ -422,13 +422,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_mlflow:
         try:
-            run_id = log_to_mlflow(results, meta, [report, csv_path, chart])
+            import mlflow  # noqa: F401
         except ImportError:
             print("\nMLflow isn't installed (pip install -r requirements-dev.txt); "
                   "skipped logging.")
-        else:
-            print(f"\nLogged to MLflow (experiment '{EXPERIMENT}', run {run_id}). "
-                  "Open it with `make mlflow-ui`.")
+            return 0
+        try:
+            run_id = log_to_mlflow(results, meta, [report, csv_path, chart])
+        except Exception as exc:  # noqa: BLE001 - the report is written; say why logging failed
+            print(f"\nMLflow logging failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            if "Application Control" in str(exc) or "DLL load failed" in str(exc):
+                print("Windows blocked a compiled file (see README, \"Tuning the threshold "
+                      "and k\", for the fix).", file=sys.stderr)
+            return 1
+        print(f"\nLogged to MLflow (experiment '{EXPERIMENT}', run {run_id}). "
+              "Open it with `make mlflow-ui`.")
     return 0
 
 

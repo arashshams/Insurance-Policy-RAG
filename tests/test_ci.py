@@ -304,3 +304,79 @@ def test_known_failure_list_for_the_main_model_is_valid():
     import json
     assert known <= set(json.loads(report)["failed_ids"])  # only failures the report shows
     assert ev.known_failures_for("some-other-model") == set()
+
+
+# --- answer reuse across settings (PLAN.md M3b, D6) ----------------------------------------
+def _ranked(q):
+    """answer_question_detailed-style result with ranked candidates: physio's
+    passages sit at 0.30 / 0.375 / 0.39 / 0.50, France's at 0.50+."""
+    dist = [0.30, 0.375, 0.39, 0.50] if "physio" in q else (
+        [0.36, 0.40, 0.45, 0.50] if "dental" in q else [0.50, 0.52, 0.53, 0.55])
+    cands = [{"id": f"doc_{i}", "page": i, "distance": d} for i, d in enumerate(dist)]
+    kept = [c for c in cands if c["distance"] <= rp.DISTANCE_THRESHOLD]
+    return {"answer": "I don't know" if not kept else f"Yes: {q} [doc_0]",
+            "pages": [c["page"] for c in kept], "abstained": not kept,
+            "retrieved": [{"id": c["id"], "score": c["distance"], "metadata": {"page": c["page"]}}
+                          for c in kept],
+            "candidates": cands, "nearest_distance": dist[0], "generation_calls": int(bool(kept))}
+
+
+def test_answers_are_reused_when_the_passages_are_unchanged(monkeypatch):
+    monkeypatch.setattr(rp, "DISTANCE_THRESHOLD", 0.37)
+    monkeypatch.setattr(rp, "K_DEFAULT", 4)
+    calls, logs = [], []
+    fn = lambda q: (calls.append(q), _ranked(q))[1]  # noqa: E731
+    cache = {}
+    ev.run_eval(QSET, fn, "idx", cache=cache, **KW)
+    assert len(calls) == 3
+
+    # 0.38: physio gains a passage (0.375) -> asked again; dental (0.36 only)
+    # and France (nothing passes) are unchanged -> reused, no calls.
+    monkeypatch.setattr(rp, "DISTANCE_THRESHOLD", 0.38)
+    calls.clear()
+    recs, _ = ev.run_eval(QSET, fn, "idx", cache=cache, sleep_between=0, log=logs.append)
+    assert calls == ["Is physio covered?"]
+    reused = {r["id"]: r for r in recs if r.get("reused_from")}
+    assert set(reused) == {"in_02", "out_01"}
+    assert all(r["generation_calls"] == 0 and r["threshold"] == 0.38 for r in reused.values())
+    assert any("Reused 2 cached answer(s)" in line for line in logs)
+    assert len(cache) == 6  # the new setting's records are cached under their own keys
+
+    # back to 0.37: everything is cached under the original keys
+    monkeypatch.setattr(rp, "DISTANCE_THRESHOLD", 0.37)
+    calls.clear()
+    ev.run_eval(QSET, fn, "idx", cache=cache, **KW)
+    assert calls == []
+
+
+def test_no_reuse_across_models_or_a_changed_prompt(monkeypatch):
+    monkeypatch.setattr(rp, "DISTANCE_THRESHOLD", 0.37)
+    cache = {}
+    ev.run_eval(QSET, _ranked, "idx", cache=cache, **KW)
+    monkeypatch.setattr(rp, "DISTANCE_THRESHOLD", 0.36)
+    q = {"id": "in_02", "question": "Is dental covered?"}
+    assert ev.find_reusable(q, cache, "idx", rp.pipeline_fingerprint()) is not None
+    assert ev.find_reusable(q, cache, "other-index", rp.pipeline_fingerprint()) is None
+    assert ev.find_reusable(q, cache, "idx", "another-prompt") is None
+    monkeypatch.setattr(rp, "GEN_MODEL", "some-other-model")
+    assert ev.find_reusable(q, cache, "idx", rp.pipeline_fingerprint()) is None
+
+
+def test_experiment_reports_get_a_settings_suffix(monkeypatch):
+    monkeypatch.delenv("INSURANCE_RAG_THRESHOLD", raising=False)
+    monkeypatch.delenv("INSURANCE_RAG_K", raising=False)
+    assert ev.settings_suffix() == ""
+    monkeypatch.setenv("INSURANCE_RAG_THRESHOLD", "0.38")
+    monkeypatch.setattr(rp, "DISTANCE_THRESHOLD", 0.38)
+    monkeypatch.setattr(rp, "K_DEFAULT", 4)
+    assert ev.settings_suffix() == "_t0.38_k4"
+
+
+def test_full_eval_can_evaluate_another_threshold_and_k():
+    yaml = pytest.importorskip("yaml")
+    wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "full-eval.yml")
+                        .read_text(encoding="utf-8"))
+    inputs = wf[True]["workflow_dispatch"]["inputs"]
+    assert inputs["threshold"]["default"] == "" and inputs["k"]["default"] == ""
+    choose = next(s for s in wf["jobs"]["eval"]["steps"] if s.get("name") == "Choose models")
+    assert "INSURANCE_RAG_THRESHOLD=" in choose["run"] and "INSURANCE_RAG_K=" in choose["run"]
