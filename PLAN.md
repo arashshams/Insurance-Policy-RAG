@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-11-30 (M3a done: sweep favours threshold 0.38, k 4; M3b on branch `m3b-answer-reuse`; see "Where we are")
+Last updated: 2026-12-01 (M3b: 0.38 evaluation at 50/65; temporary nightly schedule; see "Where we are")
 
 ---
 
@@ -510,10 +510,16 @@ README traces to a committed report.
   and embedding model. Report-name suffix for overridden settings
   (`v2.1_<date>_t0.38_k4.md`). full-eval inputs `threshold` and `k`.
 - [x] Sweep: real MLflow errors are shown (not "isn't installed").
-- [ ] Owner: full-eval with `gen_model` empty (3.6), `threshold` 0.38,
-  judge on: about 16 new answers, the rest reused; then compare its report
-  with `v2.1_2026-11-24.md` and decide (a change ships as a small PR +
-  deploy).
+- [~] full-eval at threshold 0.38, judge on: run #20 (2026-11-30) reused
+  49 answers, answered 1 (`fact_01`, pass), then hit the daily quota (the
+  PR #48 smoke check had used most of it); run #21 (2026-12-01) hit a
+  3.6 overload at once. 50/65 answered, 15 left.
+- [~] Temporary nightly schedule (branch `nightly-t038`; owner not
+  available in the evenings): full-eval at ~1:17 and ~4:17 am Pacific,
+  threshold 0.38, judge on, 20/20 calls. Remove it once the 0.38 report
+  is complete.
+- [ ] Compare the 0.38 report with `v2.1_2026-11-24.md`, decide (a change
+  ships as a small PR + deploy).
 
 **M3c — MLflow for every `make eval`** (settings, prompt fingerprint,
 metrics, report as artifact), then a write-up of the chosen setting.
@@ -895,3 +901,9 @@ sections. 2–3 resume bullets, describing only what was built.
   answers whose passages are unchanged, settings suffix for experiment
   reports, full-eval `threshold` / `k` inputs, clearer MLflow errors,
   README notes; 4 offline tests (187 pass).
+- **2026-11-30/12-01 — M3b runs.** full-eval #20 (0.38): 49 reused, 1
+  new, then the daily quota; #21: 3.6 overloaded, no progress (50/65).
+  Owner isn't available at quiet hours, so branch `nightly-t038`: temporary
+  nightly schedule for the 0.38 test (scheduled runs default to threshold
+  0.38, judge on, 20/20 calls; manual runs unchanged). Workflow-only change,
+  so it doesn't trigger a smoke check (no quota used).
