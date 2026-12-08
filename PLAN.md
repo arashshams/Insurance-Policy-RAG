@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-12-08 (threshold 0.38 chosen, D22, branch `threshold-038`; next: deploy, then M3c; see "Where we are")
+Last updated: 2026-12-08 (M3 done: threshold 0.38 live, every eval run tracked in MLflow; branch `m3c-mlflow-eval`; see "Where we are")
 
 ---
 
@@ -102,12 +102,10 @@ Last updated: 2026-12-08 (threshold 0.38 chosen, D22, branch `threshold-038`; ne
   `INSURANCE_RAG_PRIMARY_TIMEOUT` a little (it must stay within the API's
   overall time budget, D19).
 - **Next items (propose plans first):**
-  1. Deploy threshold 0.38 (M3b), then M3c (MLflow for every eval run;
-     write-up of the M3 choice).
-  2. Prompt work on over-refusal (5 model misses at 0.38), measured with eval set
+  1. Prompt work on over-refusal (5 model misses at 0.38), measured with eval set
      v2.1; judge prompt v2 (overgeneralization check), validated against
      the hand scores.
-  3. M6 (multi-document agent), then the final README / resume pass.
+  2. M6 (multi-document agent), then the final README / resume pass.
 - **Free-tier budget:** 20 generation requests per day per project and
   model (D13). Full v2 answers need ~60, the judge up to ~47 on its own
   model's quota; the CI smoke eval up to ~12 per relevant PR. Runs resume
@@ -465,7 +463,7 @@ README traces to a committed report.
   `actions/upload-artifact@v6` (Node 24). `actions/cache@v4` unchanged
   (not flagged; its releases page couldn't be checked).
 
-### M3. Experiment tracking with MLflow — `[~]` (M3a done, PR #47; M3b on branch `m3b-answer-reuse`)
+### M3. Experiment tracking with MLflow — `[x]` (M3a PR #47, M3b PRs #48-#50, M3c branch `m3c-mlflow-eval`)
 
 **M3a — retrieval-only sweep.** `[x]` (PR #47; owner ran it 2026-11-30)
 - [x] `src/sweep.py` (`make sweep`): ranks each question's nearest 8
@@ -518,11 +516,22 @@ README traces to a committed report.
   `threshold-038`: default threshold 0.38, nightly schedule removed,
   `para_08` off the known-failure list (`span_03` moved to model
   over-refusal), README results from the 0.38 report.
-- [ ] Owner: merge, `make deploy PROJECT=insurance-rag-api`, check
-  `/health` and one question, reboot the Streamlit app.
+- [x] Merged (PR #50), deployed (revision after `insurance-rag-api-00008-h5l`);
+  the Monitoring page shows the threshold line at 0.38 (2026-12-08).
 
-**M3c — MLflow for every `make eval`** (settings, prompt fingerprint,
-metrics, report as artifact), then a write-up of the chosen setting.
+**M3c — MLflow for every evaluation run + write-up.** `[x]` (branch
+`m3c-mlflow-eval`)
+- [x] `src/tracking.py`: each full-set `make eval` report is logged as a run
+  in experiment `evaluation` (params: eval set, models, threshold, k,
+  chunking, pipeline fingerprint, judge prompt, commit; metrics: pass rate,
+  guardrail, retrieval, citations, judge scores, judge-vs-human agreement;
+  artifacts: .md + .json). Skipped without MLflow (CI, API image), for
+  subsets and uploaded PDFs; a logging error never fails an evaluation;
+  `--no-mlflow`.
+- [x] `make mlflow-backfill` (`python -m src.tracking`): loads the committed
+  reports (no API calls; skips ones already logged).
+- [x] Write-up: `eval/reports/m3_threshold_decision.md`.
+- [ ] Owner: `make mlflow-backfill`, look at `make mlflow-ui`.
 
 Original scope:
 
@@ -915,3 +924,9 @@ sections. 2–3 resume bullets, describing only what was built.
   0.38. Branch `threshold-038`: default 0.38, schedule removed, known
   failures updated, README results; the 0.38 report files are added from
   the run #29 artifact; 1 offline test (188 pass).
+- **2026-12-08 — threshold 0.38 live; M3c built.** PR #50 merged and
+  deployed; the Monitoring page shows 0.38. Branch `m3c-mlflow-eval`:
+  `src/tracking.py` (every full-set eval report logged to MLflow, best
+  effort), `make mlflow-backfill` for the committed reports, the M3
+  write-up (`eval/reports/m3_threshold_decision.md`), README; 5 offline
+  tests (193 pass). M3 done once the owner has run the backfill.
