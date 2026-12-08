@@ -9,7 +9,7 @@
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet sweep mlflow-ui model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
+.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
 
 help: ## Show targets and the command each one runs
 	@echo "Targets (plain command in brackets):"
@@ -24,6 +24,7 @@ help: ## Show targets and the command each one runs
 	@echo "  judge-sheet    human scoring sheet for the judge     [python -m src.judge --sheet]"
 	@echo "  sweep          threshold/k retrieval sweep + MLflow  [python -m src.sweep]"
 	@echo "  mlflow-ui      open the MLflow runs on :5000          [python -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db]"
+	@echo "  mlflow-backfill load the committed reports into MLflow [python -m src.tracking]"
 	@echo "  eval-set       validate eval set, rebuild review    [python -m src.eval_set]"
 	@echo "  run-app        Streamlit app on :8501               [python -m streamlit run app/streamlit_app.py]"
 	@echo "  run-api        FastAPI backend on :8000             [python -m uvicorn api.main:app --reload]"
@@ -72,6 +73,11 @@ sweep:
 
 mlflow-ui:
 	$(PYTHON) -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db
+
+# Log every committed eval/reports/v*.json to MLflow (no API calls; skips
+# reports already logged). `make eval` logs new reports itself (PLAN.md M3c).
+mlflow-backfill:
+	$(PYTHON) -m src.tracking $(ARGS)
 
 # Validate eval/questions_v2.json and regenerate eval/questions_v2_review.md.
 eval-set:

@@ -109,6 +109,7 @@ src/
   eval_report.py                    # markdown report + metrics JSON per run
   judge.py                          # LLM judge: faithfulness + correctness, human agreement
   sweep.py                          # threshold/k retrieval sweep, logged to MLflow
+  tracking.py                       # logs every evaluation report to MLflow
   eval_set.py                       # validates eval sets, renders review tables
   guardrails.py                     # rate limiting + idle-upload cleanup
 eval/
@@ -217,7 +218,7 @@ None of the system's errors was a wrong or made-up answer. The judge turned out 
 
 No single threshold separates the two groups. Out-of-scope questions come as close as 0.316, and answerable ones reach 0.388. Lowering the cutoff enough to block every out-of-scope question would reject many real ones, so the model's refusal handles what the threshold can't.
 
-**Why 0.38 (December 2026).** The [sweep](eval/reports/sweep_v2.1_2026-11-30.md) showed that raising the threshold from 0.37 to 0.38 unblocks two answerable questions, with no extra out-of-scope question reaching the model; 0.39 would let a near-miss through. The full evaluation at 0.38 compared with 0.37:
+**Why 0.38 (December 2026; [write-up](eval/reports/m3_threshold_decision.md)).** The [sweep](eval/reports/sweep_v2.1_2026-11-30.md) showed that raising the threshold from 0.37 to 0.38 unblocks two answerable questions, with no extra out-of-scope question reaching the model; 0.39 would let a near-miss through. The full evaluation at 0.38 compared with 0.37:
 
 - **Items passed:** 58 vs 57.
 - **Fully correct (judge):** 88% vs 82%.
@@ -259,6 +260,8 @@ On Windows with Smart App Control (or a similar policy), MLflow can fail with "D
 ```bash
 DISABLE_SQLALCHEMY_CEXT=1 pip install --force-reinstall --no-deps --no-binary sqlalchemy sqlalchemy==2.1.9
 ```
+
+**Every evaluation is tracked.** When MLflow is installed (`requirements-dev.txt`), each `make eval` on the full set also logs its settings, metrics and report as a run in the MLflow experiment `evaluation`. Runs on a subset or an uploaded PDF are not logged, and neither is CI. `make mlflow-backfill` loads the committed reports, so the whole history (v2.0, v2.1 at 0.37 and at 0.38) sits next to the sweep in `make mlflow-ui`. How the threshold was chosen is written up in [`eval/reports/m3_threshold_decision.md`](eval/reports/m3_threshold_decision.md).
 
 **Evaluating a setting for real.** `INSURANCE_RAG_THRESHOLD=0.38 make eval` (or the full-eval workflow's `threshold` / `k` inputs) runs the evaluation at another setting:
 

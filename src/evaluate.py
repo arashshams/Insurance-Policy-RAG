@@ -64,6 +64,7 @@ from src import eval_report as er  # noqa: E402
 from src import eval_set as es  # noqa: E402
 from src import judge as jd  # noqa: E402
 from src import rag_pipeline as rp  # noqa: E402
+from src import tracking  # noqa: E402
 
 V2_QUESTIONS = REPO_ROOT / "eval" / "questions_v2.json"
 V1_QUESTIONS = REPO_ROOT / "notebooks" / "eval" / "eval_questions.json"
@@ -634,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
                          "(default: eval/reports/<set version>_<date>.md; for --pdf, next "
                          "to the results file)")
     ap.add_argument("--no-report", action="store_true", help="only print the summary")
+    ap.add_argument("--no-mlflow", action="store_true",
+                    help="don't log the report to MLflow (logged only if MLflow is installed)")
     ap.add_argument("--no-cache", action="store_true", help="ignore cached results")
     ap.add_argument("--max-age-days", type=float, default=None,
                     help="re-run cached results older than this (0 = never expire; "
@@ -781,6 +784,8 @@ def main(argv: list[str] | None = None) -> int:
         }
         md_path, json_path = er.write_report(report_path, summary, records, meta)
         print(f"\nReport: {md_path}\nMetrics: {json_path}")
+        tracking.maybe_log_eval(json_path, subset=bool(subset_label), pdf=bool(args.pdf),
+                                enabled=not args.no_mlflow)
         if args.pdf:
             print("note: this report quotes answers about your PDF; keep it out of the repo.")
     if any(not g["ok"] for g in gates):
