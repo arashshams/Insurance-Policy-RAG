@@ -227,19 +227,12 @@ def test_workflows_use_node24_cache_actions():
         assert "actions/cache/restore@v4" not in text and "actions/cache/save@v4" not in text, path.name
 
 
-def test_full_eval_uploads_the_caches_and_schedules_only_the_038_test():
-    # Temporary nightly schedule for the 0.38 evaluation (PLAN.md M3b): two
-    # runs a night, judge on, threshold 0.38; manual runs keep their inputs.
+def test_full_eval_is_manual_only_and_uploads_the_caches():
+    # The temporary nightly schedules (2026-11-17 to 22, 2026-12-01 to 06) are gone.
     yaml = pytest.importorskip("yaml")
     wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "full-eval.yml")
                         .read_text(encoding="utf-8"))
-    assert set(wf[True]) == {"workflow_dispatch", "schedule"}
-    assert len(wf[True]["schedule"]) == 2
-    env = wf["jobs"]["eval"]["env"]
-    assert "github.event_name == 'schedule' && '0.38'" in env["THRESHOLD_OVERRIDE"]
-    assert "github.event_name == 'schedule'" in env["RUN_JUDGE"]
-    assert "|| '20'" in env["MAX_CALLS"] and "|| '20'" in env["JUDGE_MAX_CALLS"]
-    assert env["GEN_MODEL_OVERRIDE"] == "${{ inputs.gen_model }}"  # the shipped 3.6
+    assert set(wf[True]) == {"workflow_dispatch"}
     steps = wf["jobs"]["eval"]["steps"]
     data = next(s for s in steps if s.get("with", {}).get("name") == "eval-data")
     assert "questions_v2_results.json" in data["with"]["path"]
@@ -387,3 +380,12 @@ def test_full_eval_can_evaluate_another_threshold_and_k():
     assert inputs["threshold"]["default"] == "" and inputs["k"]["default"] == ""
     choose = next(s for s in wf["jobs"]["eval"]["steps"] if s.get("name") == "Choose models")
     assert "INSURANCE_RAG_THRESHOLD=" in choose["run"] and "INSURANCE_RAG_K=" in choose["run"]
+
+
+def test_shipped_threshold_is_038():
+    # PLAN.md D22 (M3): only meaningful without an env override, as in CI.
+    import os
+
+    if os.environ.get("INSURANCE_RAG_THRESHOLD"):
+        pytest.skip("threshold overridden")
+    assert rp.DISTANCE_THRESHOLD == 0.38 and rp.K_DEFAULT == 4

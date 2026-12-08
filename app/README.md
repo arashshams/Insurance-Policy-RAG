@@ -24,7 +24,7 @@ the [top-level README](../README.md).
   `INSURANCE_RAG_UPLOAD_TTL_MIN` minutes (default 30) is freed on the next
   visit to the app, so abandoned sessions don't accumulate in memory. The
   upload's text is sent to the Gemini API (see [Privacy](#privacy)), and
-  answers use `INSURANCE_RAG_UPLOAD_THRESHOLD` (defaults to the 0.37 that was
+  answers use `INSURANCE_RAG_UPLOAD_THRESHOLD` (defaults to the 0.38 that was
   calibrated on the sample policy; the UI notes it may not fit other documents).
 
 ## Cost controls

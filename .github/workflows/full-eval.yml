@@ -6,18 +6,9 @@ name: full-eval
 # uploaded as an artifact; committing it stays a deliberate step. The answer
 # and judge caches are uploaded too (eval-data), so the hand-scoring sheet and
 # the report can be rebuilt locally without new API calls.
-# (A temporary nightly schedule finished the first gemini-3.6-flash run,
-# 2026-11-17 to 22; removed in M1d.)
-#
-# TEMPORARY nightly schedule (PLAN.md M3b, 2026-12-01): finishes the
-# evaluation at threshold 0.38 (judge on, 20 calls each) at quiet hours,
-# because gemini-3.6-flash is often overloaded in the daytime. Answers whose
-# passages are unchanged are reused, and a run with nothing left makes no
-# calls. Remove the schedule once the 0.38 report is complete.
+# (Temporary nightly schedules finished the first gemini-3.6-flash run,
+# 2026-11-17 to 22, and the threshold 0.38 run, 2026-12-01 to 06.)
 on:
-  schedule:
-    - cron: "17 9 * * *"   # ~1:17 am Pacific (PST)
-    - cron: "17 12 * * *"  # ~4:17 am Pacific (PST)
   workflow_dispatch:
     inputs:
       max_calls:
@@ -56,13 +47,12 @@ jobs:
     timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      # Scheduled runs have no inputs: they use these defaults (0.38 test).
-      MAX_CALLS: ${{ inputs.max_calls || '20' }}
-      JUDGE_MAX_CALLS: ${{ inputs.judge_max_calls || '20' }}
+      MAX_CALLS: ${{ inputs.max_calls }}
+      JUDGE_MAX_CALLS: ${{ inputs.judge_max_calls }}
       GEN_MODEL_OVERRIDE: ${{ inputs.gen_model }}
       JUDGE_MODEL_OVERRIDE: ${{ inputs.judge_model }}
-      RUN_JUDGE: ${{ github.event_name == 'schedule' || inputs.judge }}
-      THRESHOLD_OVERRIDE: ${{ github.event_name == 'schedule' && '0.38' || inputs.threshold }}
+      RUN_JUDGE: ${{ inputs.judge }}
+      THRESHOLD_OVERRIDE: ${{ inputs.threshold }}
       K_OVERRIDE: ${{ inputs.k }}
     steps:
       - name: Require the API key

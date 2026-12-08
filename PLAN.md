@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-12-01 (M3b: 0.38 evaluation at 50/65; temporary nightly schedule; see "Where we are")
+Last updated: 2026-12-08 (threshold 0.38 chosen, D22, branch `threshold-038`; next: deploy, then M3c; see "Where we are")
 
 ---
 
@@ -102,9 +102,9 @@ Last updated: 2026-12-01 (M3b: 0.38 evaluation at 50/65; temporary nightly sched
   `INSURANCE_RAG_PRIMARY_TIMEOUT` a little (it must stay within the API's
   overall time budget, D19).
 - **Next items (propose plans first):**
-  1. M3b: full-eval at threshold 0.38 (see M3b), compare, decide; then M3c
-     (MLflow for every eval run; write-up).
-  2. Prompt work on over-refusal (4 model misses), measured with eval set
+  1. Deploy threshold 0.38 (M3b), then M3c (MLflow for every eval run;
+     write-up of the M3 choice).
+  2. Prompt work on over-refusal (5 model misses at 0.38), measured with eval set
      v2.1; judge prompt v2 (overgeneralization check), validated against
      the hand scores.
   3. M6 (multi-document agent), then the final README / resume pass.
@@ -295,6 +295,7 @@ Shipped demo index, `gemini-flash-latest`, eval set v1 (12 in + 6 out):
 | D4 | LLM judge uses a **pinned** model version, different from the generator: default `gemini-3.6-flash` (`INSURANCE_RAG_JUDGE_MODEL`). | `-latest` aliases make judge scores drift; a different model reduces self-grading bias; on the free tier each model has its own daily quota, so judging doesn't use the generator's. Still a Gemini judge of Gemini answers: agreement with the owner's hand scores is reported. A judge from another provider is a possible later upgrade. | Decided (owner, 2026-10-28) **Enforced since 2026-11-09:** `src/judge.py` and the full-eval workflow stop if the judge is the generator. **Judge changed to `gemma-4-31b-it` (2026-11-09):** an open model from a different family than the Gemini generator, with its own free quota; `gemini-3.5-flash` was rejected because Google counts its requests against `gemini-3.6-flash`'s quota (so it may be the same model underneath), `gemini-3.7-flash` did not respond, `gemini-3.1-pro-preview` has no free quota. Gemma rejects `reasoning_effort` (HTTP 400) and writes `<thought>...</thought>` before its JSON, so the judge skips that setting for Gemma, strips the thinking, allows 2,048 output tokens and a 180 s timeout. Lesson: a different model *name* is not enough; check which quota (and so which model) the 429 names. |
 | D16 | **Pipeline fingerprint in cached answers:** each answer records a hash of the prompts, generation budget, reasoning setting, chunking and IDK string (`rag_pipeline.pipeline_fingerprint()`); a cached answer is reused only if it matches. Answers cached before this change (no fingerprint) adopt the current one once. | The cache key covered question/index/model/threshold/k but not the prompt, so editing the prompt silently reused old answers in reports and would hide regressions in CI. Adoption keeps the owner's in-progress v2 run (nothing changed since those answers). | Decided (owner, 2026-10-29) |
 | D17 | **CI evaluation design:** smoke eval of 12 items (`eval/smoke_v2.txt`, every category, edge cases of the guardrail) runs automatically on PRs touching `src/`, `eval/`, `app/demo_index/` or `requirements.txt`, always with fresh answers and `--max-calls 15`; gates: no abstain item answered, no answerable item abstained, at most 1 failed item; no judge in CI. Skips (not fails) without the secret (forks) or on a quota stop. Full eval is manual only, resumable through the GitHub cache. Model check weekly. | Catches regressions where the PR changes behaviour while keeping quota use small; strict on the guardrail, tolerant of one off answer; quota or forks never block a PR. A scheduled full eval would only re-measure the pinned, unchanged system. | Decided (owner, 2026-10-29) |
+| D22 | **Distance threshold 0.38** (was 0.37, D1); k stays 4. | M3 sweep: 0.38 unblocks `para_08`, `span_03` with no extra out-of-scope question reaching the model (0.39 adds the near-miss `near_08`); k doesn't change which questions are blocked. Full evaluation at 0.38 (`eval/reports/v2.1_2026-12-06_t0.38_k4.md`) vs 0.37: 58/65 vs 57/65, guardrail unchanged (11 by threshold, 6 by the model, `adv_06` the same scoring artifact), judge fully correct 88% vs 82%, strict pass 82% vs 77%, hallucination 0% both, no new failures. `span_03` now reaches the model but is refused (over-refusal), so the gain is +1, not +2. Single runs: the judge's +6 points carry some noise; pass rate and guardrail are deterministic checks. | Decided (owner, 2026-12-08). |
 | D21 | **Main model switched to `gemini-3.6-flash`** (D15 upgrade path); serving backup `gemini-3.1-flash-lite`; judge stays `gemma-4-31b-it`. Smoke gates excuse the main model's known failures (`eval/known_failures/<model>.txt`, ids from the committed report), never the guardrail. The weekly model check lists `gemini-3.7-flash` / `gemini-3.8-flash` as tried and not adopted instead of flagging them as upgrades. | `gemini-3.8-flash` was unavailable for weeks (503 overloads, no reply; 0/65 in full-eval), so no v2 baseline for it exists and the live demo ran on the backup anyway. `gemini-3.6-flash` has a complete committed report: 57/65, hallucination 0%, guardrail 17/18; weakness: over-refusal (7 wrongful "I don't know"). The backup needs its own free quota (3.5 shares 3.6's). Without the known-failure list every pipeline PR's smoke eval would fail on `defer_01` and `adv_02`, which hides new failures. Cost: the main model is not the newest Flash; the backup is smaller and only smoke-checked. | Decided (owner, 2026-11-24). **Backup check passed (2026-11-26):** smoke-eval #17, #18, #19 with `gemini-3.1-flash-lite` all gave 11/12, guardrail passed every time; the only miss was `defer_01`, the same item 3.6 misses (earlier tries #13, #15 hit overloads). Deployed 2026-11-27. |
 | D20 | **Monitoring design:** one metrics record per API question in the project's (default) **Firestore** database (Native, us-central1, free tier: 1 GiB, 20k writes / 50k reads per day), with a fixed field whitelist (no question, answer, passages or IP); structured JSON log lines with the same fields for Cloud Logging (50 GiB/month free, 30-day retention); a public **Monitoring** page in the app showing aggregates only (from `GET /stats`, token-protected, cached 5 min); 90-day retention via the API's own deletes (Firestore TTL deletes are billed); upload mode records nothing. | Cloud Run instances lose local state, so metrics need an external store; Firestore is in the same project, free at demo scale and needs no extra keys on Cloud Run. Aggregates-only on a public page keeps it a portfolio feature without exposing anyone's questions. | Decided (owner, 2026-11-04) |
 | D19 | **Serving fallback model:** the API and the Streamlit app pass `fallback_model=GEN_FALLBACK_MODEL` (`gemini-3.6-flash`, env `INSURANCE_RAG_GEN_FALLBACK_MODEL`, "" disables). The main model gets one attempt; if Gemini is unavailable for it (503 overload, rate limit, daily quota) the fallback answers. Every answer reports `model_used` / `fallback_used` (API fields `model`, `fallback_used`; log line `model=... fallback=... reason=...`; app caption). The evaluation and judge never fall back (they measure the pinned generator); smoke-eval has a `gen_model` input to check the fallback against the gates; the weekly model check watches it. App timeout 90 s (two attempts) inside Cloud Run's 120 s. | `gemini-3.8-flash` returned 503 "high demand" on two consecutive days, so the demo was down while the deployment itself was fine. A documented, visible exception to strict pinning (D15) keeps the demo answering; per-model free-tier quotas mean the fallback also covers the main model's daily limit. Cost: some answers come from a model not evaluated as the generator, hence the smoke-eval check and the labels. | Decided (owner, 2026-11-03). **Fallback check (smoke subset, 2026-11-03):** `gemini-3.6-flash` passed 10/12; guardrail 100% (no out-of-scope question answered), evidence hit 100%, but it said "I don't know" on `defer_01` (should point to the Schedule of Benefits) and `adv_02` (injection plus an answerable cosmetic-surgery question), so the "no wrongful abstention" gate failed. Its failure mode is over-refusal, the safe direction, and it only answers while the main model is unavailable: owner kept the fallback. One run only; re-run to see if the misses repeat. **Latency follow-up (2026-11-04):** overloaded `gemini-3.8-flash` took 16-20 s to answer 503 or timed out at 20 s, so every backup answer took ~20 s; the main model's single attempt now gets 8 s when a backup exists (`INSURANCE_RAG_PRIMARY_TIMEOUT`; a healthy main model answers in ~5 s). |
@@ -502,24 +503,23 @@ README traces to a committed report.
   SQLAlchemy as pure Python (README). The sweep reported this as "MLflow
   isn't installed"; M3b fixes the message.
 
-**M3b — real evaluation of the shortlisted settings.** `[~]` (branch
-`m3b-answer-reuse`)
+**M3b — real evaluation of the shortlisted settings.** `[x]` (PRs #48, #49; decision D22)
 - [x] Answer reuse across settings: a cached answer is reused when the
   question's passages at the new setting are the same, checked from its
   cached ranked candidates (no API call); records now store threshold, k
   and embedding model. Report-name suffix for overridden settings
   (`v2.1_<date>_t0.38_k4.md`). full-eval inputs `threshold` and `k`.
 - [x] Sweep: real MLflow errors are shown (not "isn't installed").
-- [~] full-eval at threshold 0.38, judge on: run #20 (2026-11-30) reused
-  49 answers, answered 1 (`fact_01`, pass), then hit the daily quota (the
-  PR #48 smoke check had used most of it); run #21 (2026-12-01) hit a
-  3.6 overload at once. 50/65 answered, 15 left.
-- [~] Temporary nightly schedule (branch `nightly-t038`; owner not
-  available in the evenings): full-eval at ~1:17 and ~4:17 am Pacific,
-  threshold 0.38, judge on, 20/20 calls. Remove it once the 0.38 report
-  is complete.
-- [ ] Compare the 0.38 report with `v2.1_2026-11-24.md`, decide (a change
-  ships as a small PR + deploy).
+- [x] full-eval at threshold 0.38, judge on: runs #20, #21 (manual), then
+  the temporary nightly schedule (PR #49): #22-#25 finished it
+  (2026-12-02 to 05; one scheduled run a night got through, the rest hit
+  quota or overload). Report `v2.1_2026-12-06_t0.38_k4.md` (run #29).
+- [x] Compared with `v2.1_2026-11-24.md` (see D22): 0.38 adopted. Branch
+  `threshold-038`: default threshold 0.38, nightly schedule removed,
+  `para_08` off the known-failure list (`span_03` moved to model
+  over-refusal), README results from the 0.38 report.
+- [ ] Owner: merge, `make deploy PROJECT=insurance-rag-api`, check
+  `/health` and one question, reboot the Streamlit app.
 
 **M3c — MLflow for every `make eval`** (settings, prompt fingerprint,
 metrics, report as artifact), then a write-up of the chosen setting.
@@ -907,3 +907,11 @@ sections. 2–3 resume bullets, describing only what was built.
   nightly schedule for the 0.38 test (scheduled runs default to threshold
   0.38, judge on, 20/20 calls; manual runs unchanged). Workflow-only change,
   so it doesn't trigger a smoke check (no quota used).
+- **2026-12-02 to 08 — M3b finished; threshold 0.38 chosen (D22).**
+  Scheduled full-eval runs completed the 0.38 evaluation (58/65, judge
+  fully correct 88%, guardrail unchanged). The agent could not download the
+  run artifact (GitHub's artifact redirect is blocked for the browser
+  tools), so it read the same summary from run #29's log. Owner approved
+  0.38. Branch `threshold-038`: default 0.38, schedule removed, known
+  failures updated, README results; the 0.38 report files are added from
+  the run #29 artifact; 1 offline test (188 pass).
