@@ -24,6 +24,14 @@ on:
         description: "Generator to evaluate instead of the pinned one (e.g. the fallback model gemini-3.1-flash-lite)"
         required: false
         default: ""
+      prompt:
+        description: "Prompt version to evaluate (v1 = shipped, v2 = candidate)"
+        required: false
+        default: "v1"
+      subset:
+        description: "Item list (e.g. eval/prompt_check_v2.txt for the prompt v2 check)"
+        required: false
+        default: "eval/smoke_v2.txt"
 
 concurrency:
   group: smoke-eval-${{ github.event.pull_request.number || github.ref }}
@@ -66,14 +74,21 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEN_MODEL_OVERRIDE: ${{ inputs.gen_model }}
+          PROMPT_OVERRIDE: ${{ inputs.prompt || 'v1' }}
+          SUBSET: ${{ inputs.subset || 'eval/smoke_v2.txt' }}
         run: |
           set +e
+          case "$PROMPT_OVERRIDE" in (v[0-9]) ;; (*) echo "::error::prompt must look like v2"; exit 1;; esac
+          case "$SUBSET" in (eval/*.txt) ;; (*) echo "::error::subset must be a file like eval/smoke_v2.txt"; exit 1;; esac
+          case "$SUBSET" in (*..*|*[!A-Za-z0-9_./-]*) echo "::error::invalid subset path"; exit 1;; esac
           if [ -n "$GEN_MODEL_OVERRIDE" ]; then
             export INSURANCE_RAG_GEN_MODEL="$GEN_MODEL_OVERRIDE"
             echo "Evaluating generator: $GEN_MODEL_OVERRIDE"
           fi
-          python -m src.evaluate --subset eval/smoke_v2.txt --gates \
-            --max-calls 15 --sleep 6 \
+          export INSURANCE_RAG_PROMPT="$PROMPT_OVERRIDE"
+          echo "Prompt: $PROMPT_OVERRIDE; items: $SUBSET"
+          python -m src.evaluate --subset "$SUBSET" --gates \
+            --max-calls 20 --sleep 6 \
             --results "$RUNNER_TEMP/smoke_results.json" \
             --report "$RUNNER_TEMP/smoke_report.md"
           code=$?

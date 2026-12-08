@@ -36,7 +36,8 @@ REPORTS_DIR = REPO_ROOT / "eval" / "reports"
 EXPERIMENT = "evaluation"
 
 PARAM_KEYS = ("eval_set_version", "n_items", "index", "n_chunks", "gen_model", "embed_model",
-              "k", "threshold", "chunk_size", "chunk_overlap", "pipeline", "git_commit", "date")
+              "k", "threshold", "chunk_size", "chunk_overlap", "pipeline", "prompt",
+              "git_commit", "date")
 OVERALL_METRICS = ("pass_rate", "n_pass", "behavior_accuracy", "wrongful_abstentions",
                    "wrongful_answers", "retrieval_hit_rate", "page_hit_at_k", "recall_at_k",
                    "recall_at_k_pre_threshold", "cited_page_hit", "cited_page_precision",

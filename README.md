@@ -263,6 +263,18 @@ DISABLE_SQLALCHEMY_CEXT=1 pip install --force-reinstall --no-deps --no-binary sq
 
 **Every evaluation is tracked.** When MLflow is installed (`requirements-dev.txt`), each `make eval` on the full set also logs its settings, metrics and report as a run in the MLflow experiment `evaluation`. Runs on a subset or an uploaded PDF are not logged, and neither is CI. `make mlflow-backfill` loads the committed reports, so the whole history (v2.0, v2.1 at 0.37 and at 0.38) sits next to the sweep in `make mlflow-ui`. How the threshold was chosen is written up in [`eval/reports/m3_threshold_decision.md`](eval/reports/m3_threshold_decision.md).
 
+**Prompt versions.** The answering prompt is versioned in `src/rag_pipeline.py` (`RAG_SYSTEM_MESSAGES`):
+
+- **v1** is the shipped prompt, the one every report above measured.
+- **v2** is a candidate aimed at the over-refusals. It keeps the same safety rules and adds explicit guidance for combining sections, pointing to the Schedule of Benefits, and handling false premises or instructions inside a question.
+
+To evaluate one:
+
+- **Locally:** `INSURANCE_RAG_PROMPT=v2 make eval`.
+- **In CI:** the smoke-eval and full-eval workflows have a `prompt` input. `eval/prompt_check_v2.txt` is a 15-question check, covering the over-refusals, the out-of-scope questions that reach the model, and controls.
+
+Answers are cached per prompt, reports get a `_pv2` suffix, and the CI gates excuse v1's known failures only for v1.
+
 **Evaluating a setting for real.** `INSURANCE_RAG_THRESHOLD=0.38 make eval` (or the full-eval workflow's `threshold` / `k` inputs) runs the evaluation at another setting:
 
 - **Answers are reused:** a cached answer is reused when the question's passages at the new setting are exactly the same, checked from its cached ranking with no API call. Only questions whose passages change are asked again.

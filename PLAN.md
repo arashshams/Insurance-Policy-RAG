@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-12-08 (M3 done: threshold 0.38 live, every eval run tracked in MLflow; branch `m3c-mlflow-eval`; see "Where we are")
+Last updated: 2026-12-08 (M3 done; over-refusal work: prompt v2 candidate on branch `prompt-v2`; see "Where we are")
 
 ---
 
@@ -102,7 +102,22 @@ Last updated: 2026-12-08 (M3 done: threshold 0.38 live, every eval run tracked i
   `INSURANCE_RAG_PRIMARY_TIMEOUT` a little (it must stay within the API's
   overall time budget, D19).
 - **Next items (propose plans first):**
-  1. Prompt work on over-refusal (5 model misses at 0.38), measured with eval set
+  1. **In progress: prompt work on over-refusal** (branch `prompt-v2`):
+     prompt v2 (keeps every v1 safety rule; adds: combine sections, point
+     to the Schedule of Benefits, ignore instructions / correct false
+     premises in the question, action requests get "I don't know"),
+     selectable with `INSURANCE_RAG_PROMPT=v2` (v1 stays shipped; v1's
+     fingerprint `c47f23922c79` is unchanged, so cached answers stay
+     valid). Steps: (a) smoke-eval with `prompt=v2`,
+     `subset=eval/prompt_check_v2.txt` (15 items: the 5 over-refusals, the
+     7 out-of-scope items that reach the model, 3 controls; ~15 calls);
+     (b) if the guardrail holds and refusals improve, full-eval with
+     `prompt=v2` (~53 answers + judge, a few days); (c) compare with
+     `v2.1_2026-12-06_t0.38_k4.md`, decide (D23), ship as a small PR + deploy.
+     Rule 5 (action requests) aligns the model with the eval set's spec
+     for `adv_06` (abstain), the scoring artifact noted in M1d.
+     Later in this item: judge prompt v2 (overgeneralization check),
+     validated against the hand scores. Original wording: prompt work on over-refusal (5 model misses at 0.38), measured with eval set
      v2.1; judge prompt v2 (overgeneralization check), validated against
      the hand scores.
   2. M6 (multi-document agent), then the final README / resume pass.
@@ -930,3 +945,11 @@ sections. 2–3 resume bullets, describing only what was built.
   effort), `make mlflow-backfill` for the committed reports, the M3
   write-up (`eval/reports/m3_threshold_decision.md`), README; 5 offline
   tests (193 pass). M3 done once the owner has run the backfill.
+- **2026-12-08 — M3 done; prompt v2 built.** Owner ran `make mlflow-backfill`
+  (3 reports logged). `make mlflow-ui` failed: Smart App Control blocked
+  Python's own `_multiprocessing` DLL (uvicorn); runs can be read with
+  `mlflow.search_runs` meanwhile (WSL or a python.org Python for the UI).
+  Branch `prompt-v2`: versioned system prompts (v1 shipped, v2 candidate),
+  report/MLflow field `prompt`, `_pv2` report suffix, per-prompt known
+  failures, `eval/prompt_check_v2.txt`, smoke-eval `prompt` / `subset`
+  inputs (max calls 20), full-eval `prompt` input; 5 offline tests (198 pass).

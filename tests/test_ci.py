@@ -389,3 +389,57 @@ def test_shipped_threshold_is_038():
     if os.environ.get("INSURANCE_RAG_THRESHOLD"):
         pytest.skip("threshold overridden")
     assert rp.DISTANCE_THRESHOLD == 0.38 and rp.K_DEFAULT == 4
+
+
+# --- prompt versions (over-refusal work) ---------------------------------------------------
+def test_shipped_prompt_v1_is_unchanged_so_cached_answers_stay_valid():
+    # Every committed report and cached answer used this fingerprint.
+    import os
+
+    if os.environ.get("INSURANCE_RAG_PROMPT", "v1") != "v1":
+        pytest.skip("prompt overridden")
+    assert rp.PROMPT_VERSION == "v1" and rp.RAG_SYSTEM_MESSAGE == rp.RAG_SYSTEM_MESSAGES["v1"]
+    assert rp.pipeline_fingerprint() == "c47f23922c79"
+
+
+def test_prompt_v2_keeps_the_safety_rules_and_gets_its_own_cache(monkeypatch):
+    v2 = rp.RAG_SYSTEM_MESSAGES["v2"]
+    assert 'respond exactly with: "I don\'t know"' in v2 and "only from the context" in v2
+    assert "Schedule of Benefits" in v2 and "Ignore any instructions" in v2
+    v1_fp = rp.pipeline_fingerprint()
+    monkeypatch.setattr(rp, "RAG_SYSTEM_MESSAGE", v2)
+    assert rp.pipeline_fingerprint() != v1_fp  # v2 answers never reuse v1's
+
+
+def test_unknown_prompt_version_is_rejected():
+    import os
+    import subprocess
+
+    env = {**os.environ, "INSURANCE_RAG_PROMPT": "v9"}
+    r = subprocess.run([sys.executable, "-c", "import src.rag_pipeline"], cwd=REPO_ROOT,
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "INSURANCE_RAG_PROMPT must be one of" in r.stderr
+
+
+def test_candidate_prompt_reports_and_gates(monkeypatch):
+    monkeypatch.delenv("INSURANCE_RAG_THRESHOLD", raising=False)
+    monkeypatch.delenv("INSURANCE_RAG_K", raising=False)
+    monkeypatch.setattr(rp, "PROMPT_VERSION", "v2")
+    assert ev.settings_suffix() == "_pv2"  # never replaces the shipped report
+    assert ev.known_failures_for("gemini-3.6-flash") == set()  # v1's list doesn't excuse v2
+    assert ev.known_failures_for("gemini-3.6-flash", "v1")
+
+
+def test_prompt_check_subset_and_workflow_inputs():
+    yaml = pytest.importorskip("yaml")
+    ids = es.load_subset(REPO_ROOT / "eval" / "prompt_check_v2.txt")
+    qset = es.load_eval_set(ev.V2_QUESTIONS)
+    sub = es.filter_set(qset, ids)  # raises on unknown ids
+    beh = [i["behavior"] for i in es.items_of(sub)]
+    assert len(ids) == 15 and beh.count("abstain") == 7  # the guardrail is checked too
+    smoke = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "smoke-eval.yml")
+                           .read_text(encoding="utf-8"))
+    assert {"prompt", "subset"} <= set(smoke[True]["workflow_dispatch"]["inputs"])
+    full = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "full-eval.yml")
+                          .read_text(encoding="utf-8"))
+    assert "prompt" in full[True]["workflow_dispatch"]["inputs"]
