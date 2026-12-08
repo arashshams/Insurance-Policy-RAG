@@ -150,5 +150,5 @@ def test_main_runs_on_the_demo_index_without_an_api_key(tmp_path, monkeypatch):
     assert sw.main(["--no-mlflow", "--out-dir", str(tmp_path), "--thresholds", "0.36,0.38",
                     "--ks", "3,4"]) == 0
     report = next(tmp_path.glob("sweep_v2.1_*.md")).read_text(encoding="utf-8")
-    assert "| 0.37 |" in report  # the baseline row is always included
+    assert "| 0.38 |" in report  # the baseline row (the shipped setting) is always included
     assert "`eval/questions_v2.json`" in report  # repo-relative path

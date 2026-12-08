@@ -56,14 +56,14 @@ The whole pipeline is consolidated into a single importable module, **`src/rag_p
 | Vector store | ChromaDB, cosine space, collection `insurance_policy_cvdb` |
 | Chunking | `cl100k_base` tokenizer, size 800, overlap 128 |
 | Retrieval `k` | 4 (`K_DEFAULT`) |
-| Distance threshold | 0.37 (cosine; lower = more similar), calibrated on the sample policy only |
+| Distance threshold | 0.38 (cosine; lower = more similar), chosen by a sweep and a full evaluation on the sample policy only (see [Tuning the threshold and k](#tuning-the-threshold-and-k)) |
 | Upload-mode threshold | same as above unless `INSURANCE_RAG_UPLOAD_THRESHOLD` is set |
 | Empty-retrieval behavior | short-circuits to "I don't know" |
 | Citations | the model cites passage ids; pages come from the cited passages |
 
 All values are env-overridable. The project root defaults to a Drive path but can be pointed anywhere with the `INSURANCE_RAG_ROOT` environment variable, and the whole project is designed to run within the Gemini **free tier**.
 
-> **About the threshold.** 0.37 was calibrated on the bundled sample policy with the question set below. It is not known to transfer to other policies, so on an uploaded document "I don't know" may be stricter or looser than intended (the app says so). To calibrate a different policy, see [Calibrating your own policy](#calibrating-your-own-policy).
+> **About the threshold.** 0.38 was calibrated on the bundled sample policy with the question set below. It is not known to transfer to other policies, so on an uploaded document "I don't know" may be stricter or looser than intended (the app says so). To calibrate a different policy, see [Calibrating your own policy](#calibrating-your-own-policy).
 
 ### Two runtime modes
 
@@ -188,34 +188,45 @@ The generator model is pinned, so cached answers stay valid until the question, 
 
 ### Results
 
-From the committed report [`eval/reports/v2.1_2026-11-24.md`](eval/reports/v2.1_2026-11-24.md), with the [failure analysis](eval/reports/v2.0_2026-11-22_analysis.md):
+From the committed report [`eval/reports/v2.1_2026-12-06_t0.38_k4.md`](eval/reports/v2.1_2026-12-06_t0.38_k4.md) (the shipped setting, threshold 0.38). Also see the earlier report at threshold 0.37 with its judge-vs-human check, [`v2.1_2026-11-24.md`](eval/reports/v2.1_2026-11-24.md), and the [failure analysis](eval/reports/v2.0_2026-11-22_analysis.md):
 
-- **Run:** eval set v2.1, 65 questions, generator `gemini-3.6-flash`, judge `gemma-4-31b-it`, shipped 38-chunk demo index, November 2026.
-- **Hand check:** 20 answers were scored by hand to check the judge.
+- **Run:** eval set v2.1, 65 questions, generator `gemini-3.6-flash`, judge `gemma-4-31b-it`, shipped 38-chunk demo index, retrieval k = 4 and threshold 0.38, December 2026.
+- **Hand check:** 20 answers from the 0.37 run were scored by hand to check the judge.
 
 | Metric | Result |
 |---|---|
-| Items passed (right behaviour, cited the evidence) | **57 / 65** (88%) |
+| Items passed (right behaviour, cited the evidence) | **58 / 65** (89%) |
 | Hallucination rate (an answer stating something the passages don't support, judge score 0) | **0%** |
-| Answers fully faithful to the passages | **90–100%**: 100% by the judge on all 40 answers, 90% on the 20 hand-scored ones |
-| Answers fully correct (judge) | **82%** (33 / 40); the rest partly correct, none wrong |
+| Answers fully faithful to the passages | **90–100%**: 100% by the judge on all 41 answers, 90% on the 20 hand-scored ones |
+| Answers fully correct (judge) | **88%** (36 / 41); the rest partly correct, none wrong |
 | Out-of-scope questions refused | 17 / 18; the 18th ("approve my claim") was refused in other words |
 | Answers citing a passage on an expected page | 100% |
-| Judge vs human (20 items) | 90% / 85% exact agreement on faithfulness / correctness, all within one point |
+| Judge vs human (20 items, 0.37 run) | 90% / 85% exact agreement on faithfulness / correctness, all within one point |
 
-**The main weakness is over-caution.** 7 answerable questions got "I don't know", for two reasons:
+**The main weakness is over-caution.** 6 answerable questions got "I don't know", for two reasons:
 
-- **The distance threshold, 3 questions:** reworded or multi-section questions whose closest passage was just past 0.37 (0.370–0.388).
-- **The model itself, 4 questions:** it refused although the right passages were retrieved, mostly questions comparing two sections or carrying a false or manipulative premise.
+- **The model itself, 5 questions:** it refused although the right passages were retrieved, mostly questions combining two sections or carrying a false or manipulative premise.
+- **The distance threshold, 1 question:** a reworded question whose closest passage (0.388) is just past 0.38.
 
 None of the system's errors was a wrong or made-up answer. The judge turned out to be lenient on one kind of unfaithfulness: it missed two answers that state a rule without the policy's exceptions. That is why "fully faithful" is given as a range.
 
 **How "I don't know" actually happens.** The guardrail has two layers, and the results show both are needed:
 
-1. **Distance threshold (0.37).** If no passage is close enough, the system says "I don't know" without calling the LLM. This stopped 11 of the 17 correctly refused questions, including all six clearly unrelated ones (closest passages 0.485–0.532).
+1. **Distance threshold (0.38).** If no passage is close enough, the system says "I don't know" without calling the LLM. This stopped 11 of the 17 correctly refused questions, including all six clearly unrelated ones (closest passages 0.485–0.532).
 2. **The model's refusal.** The prompt tells Gemini to answer only from the passages it is given. It stopped the other 6: questions that got past the threshold but aren't covered by this policy (five insurance-sounding near-misses and one adversarial request).
 
-No single threshold separates the two groups. Out-of-scope questions come as close as 0.316, and answerable ones reach 0.388. Lowering the cutoff enough to block every out-of-scope question would reject many real ones, so the model's refusal handles what the threshold can't. Tuning this trade-off (threshold and k) is the next planned step. Earlier results on the 18-question v1 set are in the git history; v1 stays runnable with `make eval-v1`.
+No single threshold separates the two groups. Out-of-scope questions come as close as 0.316, and answerable ones reach 0.388. Lowering the cutoff enough to block every out-of-scope question would reject many real ones, so the model's refusal handles what the threshold can't.
+
+**Why 0.38 (December 2026).** The [sweep](eval/reports/sweep_v2.1_2026-11-30.md) showed that raising the threshold from 0.37 to 0.38 unblocks two answerable questions, with no extra out-of-scope question reaching the model; 0.39 would let a near-miss through. The full evaluation at 0.38 compared with 0.37:
+
+- **Items passed:** 58 vs 57.
+- **Fully correct (judge):** 88% vs 82%.
+- **Guardrail:** unchanged.
+- **New failures:** none.
+
+One of the two unblocked questions now reaches the model, which refuses it, so the gain is one item rather than two.
+
+Earlier results on the 18-question v1 set are in the git history; v1 stays runnable with `make eval-v1`.
 
 The harness evaluates the exact code and index the live app ships. To reproduce or refresh the numbers on the shipped 38-chunk demo index:
 
@@ -304,7 +315,7 @@ Deploy with `make deploy PROJECT=<gcp-project-id>` after the one-time setup in [
 
 ## Monitoring (what we record, and what we don't)
 
-The deployed API keeps one small record per question so the demo's health can be watched over time, and the app's **Monitoring** page charts them: questions per day, the "I don't know" rate (and whether the relevance threshold or the model said it), how often the backup model answered, response times (median and 95th percentile), errors by type, and the closest-passage distance per day next to the 0.37 threshold, an early sign that people are asking about things the policy doesn't cover.
+The deployed API keeps one small record per question so the demo's health can be watched over time, and the app's **Monitoring** page charts them: questions per day, the "I don't know" rate (and whether the relevance threshold or the model said it), how often the backup model answered, response times (median and 95th percentile), errors by type, and the closest-passage distance per day next to the relevance threshold (0.38), an early sign that people are asking about things the policy doesn't cover.
 
 | Recorded per question | Never recorded |
 |---|---|

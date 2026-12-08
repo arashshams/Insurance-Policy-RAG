@@ -92,13 +92,17 @@ K_DEFAULT = int(os.environ.get("INSURANCE_RAG_K", "4"))
 # separated in-scope (~0.25-0.34) from out-of-scope (~0.40-0.50). The larger
 # question sets since then OVERLAP (near-miss out-of-scope questions come as
 # close as 0.335; real ones reach 0.344), so no threshold alone separates them.
-# 0.37 is kept (PLAN.md decision D1): it keeps every real question, and the
+# 0.37 was kept (PLAN.md decision D1): it kept every real question, and the
 # model's refusal ("I don't know" from the prompt) stops the near-misses.
+# 2026-12: raised to 0.38 (PLAN.md D22) after the M3 sweep and a full
+# evaluation: 58/65 vs 57/65, no extra out-of-scope question reaching the
+# model, judge "fully correct" 88% vs 82% (eval/reports/v2.1_2026-12-06_t0.38_k4.md).
+# 0.39 would let the near-miss near_08 (0.384) through.
 # IMPORTANT: this value is calibrated on the bundled SAMPLE policy only. It is
 # not known to transfer to other documents; re-calibrate with
 # `python -m src.evaluate --pdf your_policy.pdf --questions your_questions.json`
 # (prints a suggested threshold) before relying on abstentions elsewhere.
-DISTANCE_THRESHOLD = float(os.environ.get("INSURANCE_RAG_THRESHOLD", "0.37"))
+DISTANCE_THRESHOLD = float(os.environ.get("INSURANCE_RAG_THRESHOLD", "0.38"))
 
 # Threshold used for user-uploaded policies (uncalibrated documents). Defaults
 # to the demo value; override separately once you have calibrated your own.
@@ -120,7 +124,7 @@ MAX_UPLOAD_CHUNKS = int(os.environ.get("INSURANCE_RAG_MAX_UPLOAD_CHUNKS", "150")
 GEN_MAX_TOKENS = int(os.environ.get("INSURANCE_RAG_MAX_TOKENS", "1024"))
 GEN_REASONING_EFFORT = os.environ.get("INSURANCE_RAG_REASONING_EFFORT", "none")
 
-# --- Chunking parameters (calibrated; MUST match notebook to keep 0.37 valid) ---
+# --- Chunking parameters (calibrated; MUST match notebook to keep the threshold valid) ---
 CHUNK_SIZE = int(os.environ.get("INSURANCE_RAG_CHUNK_SIZE", "800"))
 CHUNK_OVERLAP = int(os.environ.get("INSURANCE_RAG_CHUNK_OVERLAP", "128"))
 ENCODING_NAME = os.environ.get("INSURANCE_RAG_ENCODING", "cl100k_base")
@@ -552,7 +556,7 @@ def build_index_from_pdf(source, persist_dir=None,
         store is shared by every session in the process, so a fixed name
         would let one user's upload delete another user's index.
     Embeddings are produced by embed_texts() (Section 2), so the vector space
-    matches retrieval exactly and the 0.37 threshold stays valid.
+    matches retrieval exactly and the calibrated threshold stays valid.
     """
     if collection_name is None:
         if persist_dir:
@@ -638,7 +642,7 @@ def save_chunks(chunks, path=CHUNKS_PATH):
 # Section 4 - Retrieval + grounded generation
 # =============================================================================
 # retrieve_top_k(): embed the query, pull the k nearest chunks, drop any whose
-#   cosine distance exceeds DISTANCE_THRESHOLD (0.37, calibrated) so off-topic
+#   cosine distance exceeds DISTANCE_THRESHOLD (0.38, calibrated) so off-topic
 #   queries return [].
 # answer_question(): if nothing passed the threshold, short-circuit to
 #   IDK_ANSWER WITHOUT calling the LLM (drives out-of-scope abstention);
