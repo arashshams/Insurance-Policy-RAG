@@ -33,6 +33,9 @@ on:
       k:
         description: "Passages retrieved (k) instead of the shipped value; empty = shipped"
         default: ""
+      prompt:
+        description: "Prompt version (v1 = shipped, v2 = candidate); empty = v1"
+        default: ""
 
 concurrency:
   group: full-eval
@@ -54,6 +57,7 @@ jobs:
       RUN_JUDGE: ${{ inputs.judge }}
       THRESHOLD_OVERRIDE: ${{ inputs.threshold }}
       K_OVERRIDE: ${{ inputs.k }}
+      PROMPT_OVERRIDE: ${{ inputs.prompt }}
     steps:
       - name: Require the API key
         run: |
@@ -62,6 +66,7 @@ jobs:
           case "$GEN_MODEL_OVERRIDE$JUDGE_MODEL_OVERRIDE" in (*[!a-z0-9.-]*) echo "::error::model names use only lowercase letters, digits, dots and dashes"; exit 1;; esac
           case "$THRESHOLD_OVERRIDE" in (''|0.[0-9]|0.[0-9][0-9]|0.[0-9][0-9][0-9]) ;; (*) echo "::error::threshold must look like 0.38"; exit 1;; esac
           case "$K_OVERRIDE" in (''|[1-9]) ;; (*) echo "::error::k must be a whole number from 1 to 9"; exit 1;; esac
+          case "$PROMPT_OVERRIDE" in (''|v[0-9]) ;; (*) echo "::error::prompt must look like v2"; exit 1;; esac
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
@@ -90,11 +95,15 @@ jobs:
             echo "INSURANCE_RAG_K=$K_OVERRIDE" >> "$GITHUB_ENV"
             export INSURANCE_RAG_K="$K_OVERRIDE"
           fi
+          if [ -n "$PROMPT_OVERRIDE" ]; then
+            echo "INSURANCE_RAG_PROMPT=$PROMPT_OVERRIDE" >> "$GITHUB_ENV"
+            export INSURANCE_RAG_PROMPT="$PROMPT_OVERRIDE"
+          fi
           python - <<'PY'
           import os, sys
           from src import judge as jd, rag_pipeline as rp
           line = (f"Generator: `{rp.GEN_MODEL}`; judge: `{jd.JUDGE_MODEL}`; "
-                  f"threshold {rp.DISTANCE_THRESHOLD}, k {rp.K_DEFAULT}")
+                  f"threshold {rp.DISTANCE_THRESHOLD}, k {rp.K_DEFAULT}, prompt {rp.PROMPT_VERSION}")
           print(line)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
               fh.write(line + "\n\n")

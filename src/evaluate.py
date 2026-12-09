@@ -83,13 +83,21 @@ def settings_suffix() -> str:
     """Report-name suffix when the threshold or k is overridden for an
     experiment (INSURANCE_RAG_THRESHOLD / INSURANCE_RAG_K), so such a report
     never replaces the one for the shipped setting."""
+    suffix = ""
     if os.environ.get("INSURANCE_RAG_THRESHOLD") or os.environ.get("INSURANCE_RAG_K"):
-        return f"_t{rp.DISTANCE_THRESHOLD:g}_k{rp.K_DEFAULT}"
-    return ""
+        suffix += f"_t{rp.DISTANCE_THRESHOLD:g}_k{rp.K_DEFAULT}"
+    if rp.PROMPT_VERSION != "v1":
+        suffix += f"_p{rp.PROMPT_VERSION}"
+    return suffix
 
 
-def known_failures_for(model: str) -> set[str]:
-    path = KNOWN_FAILURES_DIR / f"{model}.txt"
+def known_failures_for(model: str, prompt: str | None = None) -> set[str]:
+    """Failures the committed report shows for this model with the shipped
+    prompt (v1). Another prompt version uses <model>_<prompt>.txt if it
+    exists, so a candidate prompt's failures are never excused by v1's list."""
+    prompt = rp.PROMPT_VERSION if prompt is None else prompt
+    name = f"{model}.txt" if prompt == "v1" else f"{model}_{prompt}.txt"
+    path = KNOWN_FAILURES_DIR / name
     return set(es.load_subset(path)) if path.exists() else set()
 DEFAULT_MAX_AGE_DAYS = 14.0
 
@@ -781,6 +789,7 @@ def main(argv: list[str] | None = None) -> int:
             "encoding": rp.ENCODING_NAME,
             "git_commit": _git_commit(),
             "pipeline": rp.pipeline_fingerprint(),
+            "prompt": rp.PROMPT_VERSION,
         }
         md_path, json_path = er.write_report(report_path, summary, records, meta)
         print(f"\nReport: {md_path}\nMetrics: {json_path}")
