@@ -227,12 +227,18 @@ def test_workflows_use_node24_cache_actions():
         assert "actions/cache/restore@v4" not in text and "actions/cache/save@v4" not in text, path.name
 
 
-def test_full_eval_is_manual_only_and_uploads_the_caches():
-    # The temporary nightly schedules (2026-11-17 to 22, 2026-12-01 to 06) are gone.
+def test_full_eval_uploads_the_caches_and_schedules_only_the_prompt_v2_test():
+    # Temporary nightly schedule for the prompt v2 evaluation: judge on, prompt
+    # v2, shipped threshold; manual runs keep their inputs. Remove with it.
     yaml = pytest.importorskip("yaml")
     wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "full-eval.yml")
                         .read_text(encoding="utf-8"))
-    assert set(wf[True]) == {"workflow_dispatch"}
+    assert set(wf[True]) == {"workflow_dispatch", "schedule"}
+    env = wf["jobs"]["eval"]["env"]
+    assert "github.event_name == 'schedule' && 'v2'" in env["PROMPT_OVERRIDE"]
+    assert "github.event_name == 'schedule'" in env["RUN_JUDGE"]
+    assert env["THRESHOLD_OVERRIDE"] == "${{ inputs.threshold }}"  # the shipped 0.38
+    assert "|| '20'" in env["MAX_CALLS"] and "|| '20'" in env["JUDGE_MAX_CALLS"]
     steps = wf["jobs"]["eval"]["steps"]
     data = next(s for s in steps if s.get("with", {}).get("name") == "eval-data")
     assert "questions_v2_results.json" in data["with"]["path"]

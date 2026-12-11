@@ -9,7 +9,7 @@ or agent can pick up the work without the conversation that produced it.
 **Keep it current.** Every PR that advances the plan must also update the
 status checkboxes and append to the [Progress log](#9-progress-log).
 
-Last updated: 2026-12-08 (M3 done; over-refusal work: prompt v2 candidate on branch `prompt-v2`; see "Where we are")
+Last updated: 2026-12-11 (prompt v2 check passed; full evaluation of v2 on a temporary nightly schedule; see "Where we are")
 
 ---
 
@@ -111,8 +111,15 @@ Last updated: 2026-12-08 (M3 done; over-refusal work: prompt v2 candidate on bra
      valid). Steps: (a) smoke-eval with `prompt=v2`,
      `subset=eval/prompt_check_v2.txt` (15 items: the 5 over-refusals, the
      7 out-of-scope items that reach the model, 3 controls; ~15 calls);
+     (a) done 2026-12-10 (smoke-eval #25, 14/15 before the daily quota):
+     v2 fixed 4 of the 5 over-refusals (`span_03`, `defer_01`, `adv_02`,
+     `adv_04`; `span_04` still refused), the guardrail held on every item
+     reached (`near_03`-`near_07` refused; `adv_06` now gets exactly "I
+     don't know"), controls passed; `adv_07` not reached.
      (b) if the guardrail holds and refusals improve, full-eval with
-     `prompt=v2` (~53 answers + judge, a few days); (c) compare with
+     `prompt=v2` (~53 answers + judge, a few days): running on a temporary
+     nightly schedule (branch `nightly-pv2`; owner not available at quiet
+     hours), report `v2.1_<date>_pv2.md`; (c) compare with
      `v2.1_2026-12-06_t0.38_k4.md`, decide (D23), ship as a small PR + deploy.
      Rule 5 (action requests) aligns the model with the eval set's spec
      for `adv_06` (abstain), the scoring artifact noted in M1d.
@@ -953,3 +960,9 @@ sections. 2–3 resume bullets, describing only what was built.
   report/MLflow field `prompt`, `_pv2` report suffix, per-prompt known
   failures, `eval/prompt_check_v2.txt`, smoke-eval `prompt` / `subset`
   inputs (max calls 20), full-eval `prompt` input; 5 offline tests (198 pass).
+- **2026-12-10/11 — prompt v2 check passed; full evaluation scheduled.**
+  smoke-eval #25 (prompt v2, `eval/prompt_check_v2.txt`): 4 of 5
+  over-refusals fixed, guardrail held, controls passed (14/15 answered,
+  quota). Owner approved the full evaluation. Branch `nightly-pv2`:
+  temporary nightly full-eval schedule with prompt v2 and the judge on
+  (shipped threshold 0.38); remove once the v2 report is complete.
