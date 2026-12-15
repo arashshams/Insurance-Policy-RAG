@@ -189,36 +189,42 @@ The generator model is pinned, so cached answers stay valid until the question, 
 
 ### Results
 
-From the committed report [`eval/reports/v2.1_2026-12-06_t0.38_k4.md`](eval/reports/v2.1_2026-12-06_t0.38_k4.md) (the shipped setting, threshold 0.38). Also see the earlier report at threshold 0.37 with its judge-vs-human check, [`v2.1_2026-11-24.md`](eval/reports/v2.1_2026-11-24.md), and the [failure analysis](eval/reports/v2.0_2026-11-22_analysis.md):
+From the committed report [`eval/reports/v2.1_2026-12-15_pv2.md`](eval/reports/v2.1_2026-12-15_pv2.md) (the shipped setting: threshold 0.38, prompt v2). Also see the report for the previous prompt v1, [`v2.1_2026-12-06_t0.38_k4.md`](eval/reports/v2.1_2026-12-06_t0.38_k4.md), the earlier report at threshold 0.37 with its judge-vs-human check, [`v2.1_2026-11-24.md`](eval/reports/v2.1_2026-11-24.md), and the [failure analysis](eval/reports/v2.0_2026-11-22_analysis.md):
 
-- **Run:** eval set v2.1, 65 questions, generator `gemini-3.6-flash`, judge `gemma-4-31b-it`, shipped 38-chunk demo index, retrieval k = 4 and threshold 0.38, December 2026.
+- **Run:** eval set v2.1, 65 questions, generator `gemini-3.6-flash`, judge `gemma-4-31b-it`, shipped 38-chunk demo index, retrieval k = 4, threshold 0.38, prompt v2, December 2026.
 - **Hand check:** 20 answers from the 0.37 run were scored by hand to check the judge.
 
 | Metric | Result |
 |---|---|
-| Items passed (right behaviour, cited the evidence) | **58 / 65** (89%) |
+| Items passed (right behaviour, cited the evidence) | **64 / 65** (98%) |
+| Answerable questions answered | 46 / 47 |
+| Out-of-scope questions refused | **18 / 18** (11 by the distance threshold, 7 by the model) |
 | Hallucination rate (an answer stating something the passages don't support, judge score 0) | **0%** |
-| Answers fully faithful to the passages | **90–100%**: 100% by the judge on all 41 answers, 90% on the 20 hand-scored ones |
-| Answers fully correct (judge) | **88%** (36 / 41); the rest partly correct, none wrong |
-| Out-of-scope questions refused | 17 / 18; the 18th ("approve my claim") was refused in other words |
+| Answers fully faithful to the passages | **90–100%**: 100% by the judge, 90% on the 20 hand-scored answers of the 0.37 run |
+| Answers fully correct (judge) | **91%** (40 / 44 judged); the rest partly correct, none wrong |
 | Answers citing a passage on an expected page | 100% |
 | Judge vs human (20 items, 0.37 run) | 90% / 85% exact agreement on faithfulness / correctness, all within one point |
 
-**The main weakness is over-caution.** 6 answerable questions got "I don't know", for two reasons:
+The judge scored 44 of the 46 answers; on the other two its reply was cut off before it gave a score.
 
-- **The model itself, 5 questions:** it refused although the right passages were retrieved, mostly questions combining two sections or carrying a false or manipulative premise.
-- **The distance threshold, 1 question:** a reworded question whose closest passage (0.388) is just past 0.38.
+**The one remaining failure** is a reworded question whose closest passage (0.388) is just past the 0.38 threshold, so it never reaches the model. None of the system's errors was a wrong or made-up answer. The judge turned out to be lenient on one kind of unfaithfulness: it missed two answers that state a rule without the policy's exceptions. That is why "fully faithful" is given as a range.
 
-None of the system's errors was a wrong or made-up answer. The judge turned out to be lenient on one kind of unfaithfulness: it missed two answers that state a rule without the policy's exceptions. That is why "fully faithful" is given as a range.
+**Why prompt v2 (December 2026).** With the first prompt (v1), the main weakness was over-caution: the model said "I don't know" to 5 answerable questions although the right passages were retrieved, mostly questions combining two sections or carrying a false or manipulative premise. Prompt v2 keeps every safety rule and adds explicit guidance for those cases. Compared with v1 at the same threshold:
+
+- **Items passed:** 64 vs 58.
+- **Over-refusals:** all 5 fixed.
+- **Guardrail:** 18/18 vs 17/18. The "approve my claim" question, which v1 refused in its own words, now gets exactly "I don't know".
+- **Fully correct (judge):** 91% vs 88%; hallucination 0% both.
+- **New failures:** none.
 
 **How "I don't know" actually happens.** The guardrail has two layers, and the results show both are needed:
 
-1. **Distance threshold (0.38).** If no passage is close enough, the system says "I don't know" without calling the LLM. This stopped 11 of the 17 correctly refused questions, including all six clearly unrelated ones (closest passages 0.485–0.532).
-2. **The model's refusal.** The prompt tells Gemini to answer only from the passages it is given. It stopped the other 6: questions that got past the threshold but aren't covered by this policy (five insurance-sounding near-misses and one adversarial request).
+1. **Distance threshold (0.38).** If no passage is close enough, the system says "I don't know" without calling the LLM. This stopped 11 of the 18 refused questions, including all six clearly unrelated ones (closest passages 0.485–0.532).
+2. **The model's refusal.** The prompt tells Gemini to answer only from the passages it is given. It stopped the other 7: questions that got past the threshold but aren't covered by this policy (five insurance-sounding near-misses and two adversarial requests).
 
 No single threshold separates the two groups. Out-of-scope questions come as close as 0.316, and answerable ones reach 0.388. Lowering the cutoff enough to block every out-of-scope question would reject many real ones, so the model's refusal handles what the threshold can't.
 
-**Why 0.38 (December 2026; [write-up](eval/reports/m3_threshold_decision.md)).** The [sweep](eval/reports/sweep_v2.1_2026-11-30.md) showed that raising the threshold from 0.37 to 0.38 unblocks two answerable questions, with no extra out-of-scope question reaching the model; 0.39 would let a near-miss through. The full evaluation at 0.38 compared with 0.37:
+**Why 0.38 (December 2026, measured with prompt v1; [write-up](eval/reports/m3_threshold_decision.md)).** The [sweep](eval/reports/sweep_v2.1_2026-11-30.md) showed that raising the threshold from 0.37 to 0.38 unblocks two answerable questions, with no extra out-of-scope question reaching the model; 0.39 would let a near-miss through. The full evaluation at 0.38 compared with 0.37:
 
 - **Items passed:** 58 vs 57.
 - **Fully correct (judge):** 88% vs 82%.
@@ -265,15 +271,15 @@ DISABLE_SQLALCHEMY_CEXT=1 pip install --force-reinstall --no-deps --no-binary sq
 
 **Prompt versions.** The answering prompt is versioned in `src/rag_pipeline.py` (`RAG_SYSTEM_MESSAGES`):
 
-- **v1** is the shipped prompt, the one every report above measured.
-- **v2** is a candidate aimed at the over-refusals. It keeps the same safety rules and adds explicit guidance for combining sections, pointing to the Schedule of Benefits, and handling false premises or instructions inside a question.
+- **v2** is the shipped prompt (since December 2026). It keeps v1's safety rules and adds explicit guidance for combining sections, pointing to the Schedule of Benefits, handling false premises or instructions inside a question, and refusing action requests such as "approve my claim".
+- **v1** is the first prompt, the one the earlier reports measured. It stays runnable so they can be reproduced.
 
 To evaluate one:
 
-- **Locally:** `INSURANCE_RAG_PROMPT=v2 make eval`.
-- **In CI:** the smoke-eval and full-eval workflows have a `prompt` input. `eval/prompt_check_v2.txt` is a 15-question check, covering the over-refusals, the out-of-scope questions that reach the model, and controls.
+- **Locally:** `INSURANCE_RAG_PROMPT=v1 make eval`.
+- **In CI:** the smoke-eval and full-eval workflows have a `prompt` input. `eval/prompt_check_v2.txt` is the 15-question check used to try v2 before the full run, covering the over-refusals, the out-of-scope questions that reach the model, and controls.
 
-Answers are cached per prompt, reports get a `_pv2` suffix, and the CI gates excuse v1's known failures only for v1.
+Answers are cached per prompt, a report for a prompt other than the shipped one gets a suffix such as `_pv1`, and each prompt has its own list of known failures for the CI gates.
 
 **Evaluating a setting for real.** `INSURANCE_RAG_THRESHOLD=0.38 make eval` (or the full-eval workflow's `threshold` / `k` inputs) runs the evaluation at another setting:
 
@@ -356,7 +362,9 @@ Records live in the project's Firestore database (free tier) and are deleted aft
 
 **Shipped:** the Streamlit MVP (bundled-policy demo plus a user-upload mode with a per-session, ephemeral index) is live at the [demo link above](https://insurance-policy-rag.streamlit.app/), and a FastAPI backend exposing `POST /ask` over the same pipeline (`api/`) is packaged as a container for Google Cloud Run (see [Deployment](#deployment)), with an evaluation harness, an LLM judge and CI quality gates around it.
 
-**Next steps:** experiment tracking with a threshold/k sweep (MLflow), prompt work on over-refusal measured with eval set v2, a stricter judge prompt checked against the hand scores, and multi-document support (policy + amendments).
+**Also done:** experiment tracking with a threshold/k sweep (MLflow) and a prompt revision that fixed the over-refusals (64/65 on eval set v2.1).
+
+**Next steps:** a stricter judge prompt checked against the hand scores, and multi-document support (policy + amendments).
 
 ## Contributions
 

@@ -82,21 +82,22 @@ KNOWN_FAILURES_DIR = REPO_ROOT / "eval" / "known_failures"
 def settings_suffix() -> str:
     """Report-name suffix when the threshold or k is overridden for an
     experiment (INSURANCE_RAG_THRESHOLD / INSURANCE_RAG_K), so such a report
-    never replaces the one for the shipped setting."""
+    never replaces the one for the shipped setting; likewise a prompt version
+    other than the shipped one."""
     suffix = ""
     if os.environ.get("INSURANCE_RAG_THRESHOLD") or os.environ.get("INSURANCE_RAG_K"):
         suffix += f"_t{rp.DISTANCE_THRESHOLD:g}_k{rp.K_DEFAULT}"
-    if rp.PROMPT_VERSION != "v1":
+    if rp.PROMPT_VERSION != rp.DEFAULT_PROMPT_VERSION:
         suffix += f"_p{rp.PROMPT_VERSION}"
     return suffix
 
 
 def known_failures_for(model: str, prompt: str | None = None) -> set[str]:
     """Failures the committed report shows for this model with the shipped
-    prompt (v1). Another prompt version uses <model>_<prompt>.txt if it
-    exists, so a candidate prompt's failures are never excused by v1's list."""
+    prompt (D23: v2). Another prompt version uses <model>_<prompt>.txt if it
+    exists, so one prompt's failures are never excused by another's list."""
     prompt = rp.PROMPT_VERSION if prompt is None else prompt
-    name = f"{model}.txt" if prompt == "v1" else f"{model}_{prompt}.txt"
+    name = f"{model}.txt" if prompt == rp.DEFAULT_PROMPT_VERSION else f"{model}_{prompt}.txt"
     path = KNOWN_FAILURES_DIR / name
     return set(es.load_subset(path)) if path.exists() else set()
 DEFAULT_MAX_AGE_DAYS = 14.0

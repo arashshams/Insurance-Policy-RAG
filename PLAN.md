@@ -102,31 +102,13 @@ Last updated: 2026-12-11 (prompt v2 check passed; full evaluation of v2 on a tem
   `INSURANCE_RAG_PRIMARY_TIMEOUT` a little (it must stay within the API's
   overall time budget, D19).
 - **Next items (propose plans first):**
-  1. **In progress: prompt work on over-refusal** (branch `prompt-v2`):
-     prompt v2 (keeps every v1 safety rule; adds: combine sections, point
-     to the Schedule of Benefits, ignore instructions / correct false
-     premises in the question, action requests get "I don't know"),
-     selectable with `INSURANCE_RAG_PROMPT=v2` (v1 stays shipped; v1's
-     fingerprint `c47f23922c79` is unchanged, so cached answers stay
-     valid). Steps: (a) smoke-eval with `prompt=v2`,
-     `subset=eval/prompt_check_v2.txt` (15 items: the 5 over-refusals, the
-     7 out-of-scope items that reach the model, 3 controls; ~15 calls);
-     (a) done 2026-12-10 (smoke-eval #25, 14/15 before the daily quota):
-     v2 fixed 4 of the 5 over-refusals (`span_03`, `defer_01`, `adv_02`,
-     `adv_04`; `span_04` still refused), the guardrail held on every item
-     reached (`near_03`-`near_07` refused; `adv_06` now gets exactly "I
-     don't know"), controls passed; `adv_07` not reached.
-     (b) if the guardrail holds and refusals improve, full-eval with
-     `prompt=v2` (~53 answers + judge, a few days): running on a temporary
-     nightly schedule (branch `nightly-pv2`; owner not available at quiet
-     hours), report `v2.1_<date>_pv2.md`; (c) compare with
-     `v2.1_2026-12-06_t0.38_k4.md`, decide (D23), ship as a small PR + deploy.
-     Rule 5 (action requests) aligns the model with the eval set's spec
-     for `adv_06` (abstain), the scoring artifact noted in M1d.
-     Later in this item: judge prompt v2 (overgeneralization check),
-     validated against the hand scores. Original wording: prompt work on over-refusal (5 model misses at 0.38), measured with eval set
-     v2.1; judge prompt v2 (overgeneralization check), validated against
-     the hand scores.
+  1. **Prompt v2 shipped (D23, branch `prompt-v2-default`).** Full
+     evaluation `eval/reports/v2.1_2026-12-15_pv2.md`: 64/65, guardrail
+     18/18, judge fully correct 91% (44/46 judged), hallucination 0%; only
+     `para_03` (threshold) fails. After the merge: `make deploy
+     PROJECT=insurance-rag-api`, reboot the Streamlit app. Still open in
+     this item: judge prompt v2 (overgeneralization check), validated
+     against the hand scores.
   2. M6 (multi-document agent), then the final README / resume pass.
 - **Free-tier budget:** 20 generation requests per day per project and
   model (D13). Full v2 answers need ~60, the judge up to ~47 on its own
@@ -315,6 +297,7 @@ Shipped demo index, `gemini-flash-latest`, eval set v1 (12 in + 6 out):
 | D4 | LLM judge uses a **pinned** model version, different from the generator: default `gemini-3.6-flash` (`INSURANCE_RAG_JUDGE_MODEL`). | `-latest` aliases make judge scores drift; a different model reduces self-grading bias; on the free tier each model has its own daily quota, so judging doesn't use the generator's. Still a Gemini judge of Gemini answers: agreement with the owner's hand scores is reported. A judge from another provider is a possible later upgrade. | Decided (owner, 2026-10-28) **Enforced since 2026-11-09:** `src/judge.py` and the full-eval workflow stop if the judge is the generator. **Judge changed to `gemma-4-31b-it` (2026-11-09):** an open model from a different family than the Gemini generator, with its own free quota; `gemini-3.5-flash` was rejected because Google counts its requests against `gemini-3.6-flash`'s quota (so it may be the same model underneath), `gemini-3.7-flash` did not respond, `gemini-3.1-pro-preview` has no free quota. Gemma rejects `reasoning_effort` (HTTP 400) and writes `<thought>...</thought>` before its JSON, so the judge skips that setting for Gemma, strips the thinking, allows 2,048 output tokens and a 180 s timeout. Lesson: a different model *name* is not enough; check which quota (and so which model) the 429 names. |
 | D16 | **Pipeline fingerprint in cached answers:** each answer records a hash of the prompts, generation budget, reasoning setting, chunking and IDK string (`rag_pipeline.pipeline_fingerprint()`); a cached answer is reused only if it matches. Answers cached before this change (no fingerprint) adopt the current one once. | The cache key covered question/index/model/threshold/k but not the prompt, so editing the prompt silently reused old answers in reports and would hide regressions in CI. Adoption keeps the owner's in-progress v2 run (nothing changed since those answers). | Decided (owner, 2026-10-29) |
 | D17 | **CI evaluation design:** smoke eval of 12 items (`eval/smoke_v2.txt`, every category, edge cases of the guardrail) runs automatically on PRs touching `src/`, `eval/`, `app/demo_index/` or `requirements.txt`, always with fresh answers and `--max-calls 15`; gates: no abstain item answered, no answerable item abstained, at most 1 failed item; no judge in CI. Skips (not fails) without the secret (forks) or on a quota stop. Full eval is manual only, resumable through the GitHub cache. Model check weekly. | Catches regressions where the PR changes behaviour while keeping quota use small; strict on the guardrail, tolerant of one off answer; quota or forks never block a PR. A scheduled full eval would only re-measure the pinned, unchanged system. | Decided (owner, 2026-10-29) |
+| D23 | **Shipped prompt v2** (`INSURANCE_RAG_PROMPT`, default `v2`; v1 kept and reproducible, fingerprint `c47f23922c79`). v2 keeps every v1 safety rule and adds: combine passages, point to the Schedule of Benefits, ignore instructions / correct false premises in the question, action requests get exactly "I don't know". Known failures are per prompt (`gemini-3.6-flash.txt` for v2, `gemini-3.6-flash_v1.txt`). | Full evaluation at 0.38 (`eval/reports/v2.1_2026-12-15_pv2.md`, pipeline `fb611818750e`) vs v1 (`v2.1_2026-12-06_t0.38_k4.md`): 64/65 vs 58/65; all 5 model over-refusals fixed (`span_03`, `span_04`, `defer_01`, `adv_02`, `adv_04`); guardrail 18/18 vs 17/18 (11 by threshold, 7 by the model; `adv_06` now exactly "I don't know"); judge fully correct 91% vs 88%, fully faithful 100%, hallucination 0%; abstention precision/recall 95%/100%; no new failures. Only `para_03` (threshold, 0.388) fails. Caveats: single run; the judge scored 44/46 (two replies cut off at its length limit, e.g. `span_01`), so strict pass isn't computed. | Decided (owner, 2026-12-15). |
 | D22 | **Distance threshold 0.38** (was 0.37, D1); k stays 4. | M3 sweep: 0.38 unblocks `para_08`, `span_03` with no extra out-of-scope question reaching the model (0.39 adds the near-miss `near_08`); k doesn't change which questions are blocked. Full evaluation at 0.38 (`eval/reports/v2.1_2026-12-06_t0.38_k4.md`) vs 0.37: 58/65 vs 57/65, guardrail unchanged (11 by threshold, 6 by the model, `adv_06` the same scoring artifact), judge fully correct 88% vs 82%, strict pass 82% vs 77%, hallucination 0% both, no new failures. `span_03` now reaches the model but is refused (over-refusal), so the gain is +1, not +2. Single runs: the judge's +6 points carry some noise; pass rate and guardrail are deterministic checks. | Decided (owner, 2026-12-08). |
 | D21 | **Main model switched to `gemini-3.6-flash`** (D15 upgrade path); serving backup `gemini-3.1-flash-lite`; judge stays `gemma-4-31b-it`. Smoke gates excuse the main model's known failures (`eval/known_failures/<model>.txt`, ids from the committed report), never the guardrail. The weekly model check lists `gemini-3.7-flash` / `gemini-3.8-flash` as tried and not adopted instead of flagging them as upgrades. | `gemini-3.8-flash` was unavailable for weeks (503 overloads, no reply; 0/65 in full-eval), so no v2 baseline for it exists and the live demo ran on the backup anyway. `gemini-3.6-flash` has a complete committed report: 57/65, hallucination 0%, guardrail 17/18; weakness: over-refusal (7 wrongful "I don't know"). The backup needs its own free quota (3.5 shares 3.6's). Without the known-failure list every pipeline PR's smoke eval would fail on `defer_01` and `adv_02`, which hides new failures. Cost: the main model is not the newest Flash; the backup is smaller and only smoke-checked. | Decided (owner, 2026-11-24). **Backup check passed (2026-11-26):** smoke-eval #17, #18, #19 with `gemini-3.1-flash-lite` all gave 11/12, guardrail passed every time; the only miss was `defer_01`, the same item 3.6 misses (earlier tries #13, #15 hit overloads). Deployed 2026-11-27. |
 | D20 | **Monitoring design:** one metrics record per API question in the project's (default) **Firestore** database (Native, us-central1, free tier: 1 GiB, 20k writes / 50k reads per day), with a fixed field whitelist (no question, answer, passages or IP); structured JSON log lines with the same fields for Cloud Logging (50 GiB/month free, 30-day retention); a public **Monitoring** page in the app showing aggregates only (from `GET /stats`, token-protected, cached 5 min); 90-day retention via the API's own deletes (Firestore TTL deletes are billed); upload mode records nothing. | Cloud Run instances lose local state, so metrics need an external store; Firestore is in the same project, free at demo scale and needs no extra keys on Cloud Run. Aggregates-only on a public page keeps it a portfolio feature without exposing anyone's questions. | Decided (owner, 2026-11-04) |
@@ -966,3 +949,10 @@ sections. 2–3 resume bullets, describing only what was built.
   quota). Owner approved the full evaluation. Branch `nightly-pv2`:
   temporary nightly full-eval schedule with prompt v2 and the judge on
   (shipped threshold 0.38); remove once the v2 report is complete.
+- **2026-12-11 to 15 — prompt v2 evaluated and shipped (D23).** Scheduled
+  full-eval runs #33-#38 completed the v2 evaluation: 64/65, guardrail
+  18/18, judge fully correct 91% (44/46 judged), hallucination 0%. Owner
+  approved shipping. Branch `prompt-v2-default`: default prompt v2, v1 kept
+  (`_pv1` report suffix, its own known-failure list), nightly schedule
+  removed, smoke-eval prompt default v2, report files from the run #38
+  artifact, README results; offline tests updated (198 pass).

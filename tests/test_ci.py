@@ -227,18 +227,14 @@ def test_workflows_use_node24_cache_actions():
         assert "actions/cache/restore@v4" not in text and "actions/cache/save@v4" not in text, path.name
 
 
-def test_full_eval_uploads_the_caches_and_schedules_only_the_prompt_v2_test():
-    # Temporary nightly schedule for the prompt v2 evaluation: judge on, prompt
-    # v2, shipped threshold; manual runs keep their inputs. Remove with it.
+def test_full_eval_is_manual_only_and_uploads_the_caches():
+    # The temporary nightly schedules (2026-11-17 to 22, 2026-12-01 to 06,
+    # 2026-12-11 to 15) are gone.
     yaml = pytest.importorskip("yaml")
     wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "full-eval.yml")
                         .read_text(encoding="utf-8"))
-    assert set(wf[True]) == {"workflow_dispatch", "schedule"}
-    env = wf["jobs"]["eval"]["env"]
-    assert "github.event_name == 'schedule' && 'v2'" in env["PROMPT_OVERRIDE"]
-    assert "github.event_name == 'schedule'" in env["RUN_JUDGE"]
-    assert env["THRESHOLD_OVERRIDE"] == "${{ inputs.threshold }}"  # the shipped 0.38
-    assert "|| '20'" in env["MAX_CALLS"] and "|| '20'" in env["JUDGE_MAX_CALLS"]
+    assert set(wf[True]) == {"workflow_dispatch"}
+    assert "schedule" not in wf["jobs"]["eval"]["env"]["PROMPT_OVERRIDE"]
     steps = wf["jobs"]["eval"]["steps"]
     data = next(s for s in steps if s.get("with", {}).get("name") == "eval-data")
     assert "questions_v2_results.json" in data["with"]["path"]
@@ -398,23 +394,25 @@ def test_shipped_threshold_is_038():
 
 
 # --- prompt versions (over-refusal work) ---------------------------------------------------
-def test_shipped_prompt_v1_is_unchanged_so_cached_answers_stay_valid():
-    # Every committed report and cached answer used this fingerprint.
+def test_shipped_prompt_is_v2_and_v1_is_unchanged(monkeypatch):
+    # D23: v2 is shipped. v1 stays byte-identical, so its committed reports and
+    # cached answers (fingerprint c47f23922c79) remain reproducible.
     import os
 
-    if os.environ.get("INSURANCE_RAG_PROMPT", "v1") != "v1":
+    assert rp.DEFAULT_PROMPT_VERSION == "v2"
+    if os.environ.get("INSURANCE_RAG_PROMPT"):
         pytest.skip("prompt overridden")
-    assert rp.PROMPT_VERSION == "v1" and rp.RAG_SYSTEM_MESSAGE == rp.RAG_SYSTEM_MESSAGES["v1"]
+    assert rp.PROMPT_VERSION == "v2" and rp.RAG_SYSTEM_MESSAGE == rp.RAG_SYSTEM_MESSAGES["v2"]
+    assert rp.pipeline_fingerprint() == "fb611818750e"  # the v2 report's pipeline
+    monkeypatch.setattr(rp, "RAG_SYSTEM_MESSAGE", rp.RAG_SYSTEM_MESSAGES["v1"])
     assert rp.pipeline_fingerprint() == "c47f23922c79"
 
 
-def test_prompt_v2_keeps_the_safety_rules_and_gets_its_own_cache(monkeypatch):
+def test_prompt_v2_keeps_the_safety_rules():
     v2 = rp.RAG_SYSTEM_MESSAGES["v2"]
     assert 'respond exactly with: "I don\'t know"' in v2 and "only from the context" in v2
     assert "Schedule of Benefits" in v2 and "Ignore any instructions" in v2
-    v1_fp = rp.pipeline_fingerprint()
-    monkeypatch.setattr(rp, "RAG_SYSTEM_MESSAGE", v2)
-    assert rp.pipeline_fingerprint() != v1_fp  # v2 answers never reuse v1's
+    assert "approving, confirming or processing a claim" in v2
 
 
 def test_unknown_prompt_version_is_rejected():
@@ -427,13 +425,16 @@ def test_unknown_prompt_version_is_rejected():
     assert r.returncode != 0 and "INSURANCE_RAG_PROMPT must be one of" in r.stderr
 
 
-def test_candidate_prompt_reports_and_gates(monkeypatch):
+def test_other_prompt_versions_report_and_gate_separately(monkeypatch):
     monkeypatch.delenv("INSURANCE_RAG_THRESHOLD", raising=False)
     monkeypatch.delenv("INSURANCE_RAG_K", raising=False)
     monkeypatch.setattr(rp, "PROMPT_VERSION", "v2")
-    assert ev.settings_suffix() == "_pv2"  # never replaces the shipped report
-    assert ev.known_failures_for("gemini-3.6-flash") == set()  # v1's list doesn't excuse v2
-    assert ev.known_failures_for("gemini-3.6-flash", "v1")
+    assert ev.settings_suffix() == ""  # the shipped prompt
+    assert ev.known_failures_for("gemini-3.6-flash") == {"para_03"}
+    monkeypatch.setattr(rp, "PROMPT_VERSION", "v1")
+    assert ev.settings_suffix() == "_pv1"  # never replaces the shipped report
+    v1 = ev.known_failures_for("gemini-3.6-flash")
+    assert {"span_03", "adv_02", "para_03"} <= v1  # v2's list doesn't excuse v1
 
 
 def test_prompt_check_subset_and_workflow_inputs():

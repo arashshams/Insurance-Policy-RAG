@@ -7,16 +7,9 @@ name: full-eval
 # and judge caches are uploaded too (eval-data), so the hand-scoring sheet and
 # the report can be rebuilt locally without new API calls.
 # (Temporary nightly schedules finished the first gemini-3.6-flash run,
-# 2026-11-17 to 22, and the threshold 0.38 run, 2026-12-01 to 06.)
-#
-# TEMPORARY nightly schedule (PLAN.md, over-refusal work, 2026-12-11): the
-# full evaluation of prompt v2 (judge on, 20 calls each) at quiet hours. The
-# shipped prompt stays v1; v2 answers are cached separately. A run with
-# nothing left makes no calls. Remove once the v2 report is complete.
+# 2026-11-17 to 22, the threshold 0.38 run, 2026-12-01 to 06, and the prompt
+# v2 run, 2026-12-11 to 15.)
 on:
-  schedule:
-    - cron: "17 9 * * *"   # ~1:17 am Pacific (PST)
-    - cron: "17 12 * * *"  # ~4:17 am Pacific (PST)
   workflow_dispatch:
     inputs:
       max_calls:
@@ -42,7 +35,7 @@ on:
         description: "Passages retrieved (k) instead of the shipped value; empty = shipped"
         default: ""
       prompt:
-        description: "Prompt version (v1 = shipped, v2 = candidate); empty = v1"
+        description: "Prompt version (v2 = shipped, v1 = previous); empty = shipped"
         default: ""
 
 concurrency:
@@ -58,15 +51,14 @@ jobs:
     timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      # Scheduled runs have no inputs: they use these defaults (prompt v2 test).
-      MAX_CALLS: ${{ inputs.max_calls || '20' }}
-      JUDGE_MAX_CALLS: ${{ inputs.judge_max_calls || '20' }}
+      MAX_CALLS: ${{ inputs.max_calls }}
+      JUDGE_MAX_CALLS: ${{ inputs.judge_max_calls }}
       GEN_MODEL_OVERRIDE: ${{ inputs.gen_model }}
       JUDGE_MODEL_OVERRIDE: ${{ inputs.judge_model }}
-      RUN_JUDGE: ${{ github.event_name == 'schedule' || inputs.judge }}
+      RUN_JUDGE: ${{ inputs.judge }}
       THRESHOLD_OVERRIDE: ${{ inputs.threshold }}
       K_OVERRIDE: ${{ inputs.k }}
-      PROMPT_OVERRIDE: ${{ github.event_name == 'schedule' && 'v2' || inputs.prompt }}
+      PROMPT_OVERRIDE: ${{ inputs.prompt }}
     steps:
       - name: Require the API key
         run: |

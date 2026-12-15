@@ -650,13 +650,13 @@ def save_chunks(chunks, path=CHUNKS_PATH):
 # The collection is passed in explicitly so the same code serves both the
 # dev-persistent and the app-ephemeral index.
 
-# Versioned system prompts (PLAN.md, over-refusal work). v1 is the shipped
-# prompt that every committed report measured; v2 is a candidate that keeps
-# every safety rule and adds explicit guidance for the over-refusals found in
+# Versioned system prompts (PLAN.md D23). v2 is shipped: it keeps every
+# safety rule of v1 and adds explicit guidance for the over-refusals found in
 # the evaluation (combining sections, Schedule of Benefits deferrals, false
-# premises and instructions inside the question). Select with
-# INSURANCE_RAG_PROMPT=v2 to evaluate it; the prompt text is part of
-# pipeline_fingerprint(), so its answers are cached separately.
+# premises and instructions inside the question, action requests). v1 is kept
+# so its reports can be reproduced (INSURANCE_RAG_PROMPT=v1); the prompt text
+# is part of pipeline_fingerprint(), so each version's answers are cached
+# separately.
 RAG_SYSTEM_MESSAGES = {
     "v1": """
 You are an assistant that answers insurance policy questions using only the provided context.
@@ -679,7 +679,9 @@ Rules:
 7. After each sentence that uses the context, cite the id(s) of the passage(s) it came from in square brackets, e.g. [doc_12] or [doc_3, doc_7]. Cite only ids that appear in the context.
 """,
 }
-PROMPT_VERSION = os.environ.get("INSURANCE_RAG_PROMPT", "v1").strip() or "v1"
+DEFAULT_PROMPT_VERSION = "v2"  # D23
+PROMPT_VERSION = (os.environ.get("INSURANCE_RAG_PROMPT", DEFAULT_PROMPT_VERSION).strip()
+                  or DEFAULT_PROMPT_VERSION)
 if PROMPT_VERSION not in RAG_SYSTEM_MESSAGES:
     raise ValueError(f"INSURANCE_RAG_PROMPT must be one of {sorted(RAG_SYSTEM_MESSAGES)}, "
                      f"got {PROMPT_VERSION!r}")
