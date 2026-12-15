@@ -25,9 +25,9 @@ on:
         required: false
         default: ""
       prompt:
-        description: "Prompt version to evaluate (v1 = shipped, v2 = candidate)"
+        description: "Prompt version to evaluate (v2 = shipped, v1 = previous)"
         required: false
-        default: "v1"
+        default: "v2"
       subset:
         description: "Item list (e.g. eval/prompt_check_v2.txt for the prompt v2 check)"
         required: false
@@ -74,7 +74,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEN_MODEL_OVERRIDE: ${{ inputs.gen_model }}
-          PROMPT_OVERRIDE: ${{ inputs.prompt || 'v1' }}
+          PROMPT_OVERRIDE: ${{ inputs.prompt || 'v2' }}
           SUBSET: ${{ inputs.subset || 'eval/smoke_v2.txt' }}
         run: |
           set +e
