@@ -30,6 +30,8 @@ CLI (from the repo root):
     python -m src.judge                    # judge cached answers (needs GEMINI_API_KEY)
     python -m src.judge --max-calls 10     # at most 10 judge calls this run
     python -m src.judge --sheet            # write the human scoring sheet (no API calls)
+    python -m src.judge --validate         # judge the hand-scored answers with judge_v1 and
+                                           # judge_v2 and compare both with the human scores
 """
 
 from __future__ import annotations
@@ -61,7 +63,8 @@ JUDGE_MODEL = os.environ.get("INSURANCE_RAG_JUDGE_MODEL", "gemma-4-31b-it")
 JUDGE_PROMPT_PATH = Path(os.environ.get(
     "INSURANCE_RAG_JUDGE_PROMPT", REPO_ROOT / "eval" / "prompts" / "judge_v1.md"))
 # Room for models that think out loud in the reply (Gemma) before the JSON.
-JUDGE_MAX_TOKENS = int(os.environ.get("INSURANCE_RAG_JUDGE_MAX_TOKENS", "2048"))
+# 4096: at 2048 one reply was cut off while the model was still thinking.
+JUDGE_MAX_TOKENS = int(os.environ.get("INSURANCE_RAG_JUDGE_MAX_TOKENS", "4096"))
 # Per-call timeout: Gemma took ~21 s for a one-word reply and thinks at length.
 JUDGE_TIMEOUT_S = float(os.environ.get("INSURANCE_RAG_JUDGE_TIMEOUT", "180"))
 JUDGE_REASONING_EFFORT = os.environ.get("INSURANCE_RAG_JUDGE_REASONING_EFFORT", "none")
@@ -188,15 +191,20 @@ def parse_judgment(text: str) -> dict:
         raise JudgeParseError(f"invalid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise JudgeParseError("the reply is not a JSON object")
-    claims = data.get("unsupported_claims") or []
-    if not isinstance(claims, list):
-        claims = [str(claims)]
-    return {
+    out = {
         "faithfulness": _score(data, "faithfulness"),
         "correctness": _score(data, "correctness"),
         "reason": str(data.get("reason") or "").strip(),
-        "unsupported_claims": [str(c) for c in claims if str(c).strip()],
+        "unsupported_claims": _str_list(data.get("unsupported_claims")),
     }
+    if "omitted_conditions" in data:  # judge_v2 and later
+        out["omitted_conditions"] = _str_list(data.get("omitted_conditions"))
+    return out
+
+
+def _str_list(value) -> list[str]:
+    items = value if isinstance(value, list) else ([value] if value else [])
+    return [str(c) for c in items if str(c).strip()]
 
 
 class JudgeReply(str):
@@ -442,6 +450,106 @@ def summarize_judge(records: list[dict], prompt: Prompt, model: str = JUDGE_MODE
     }
 
 
+# --- validating a judge prompt against the human scores (PLAN.md D24) ---------------------
+VALIDATE_PROMPTS = ("judge_v1", "judge_v2")
+# The two answers judge_v1 scored as fully faithful although they state a rule
+# without the policy's exceptions (owner's hand check, 2026-11-24).
+OVERGENERALIZED_IDS = ("adv_05", "adv_08")
+
+
+def prompt_path(name: str) -> Path:
+    return REPO_ROOT / "eval" / "prompts" / f"{name}.md"
+
+
+def find_scored_answers(human_rows: list[dict], answers: dict, items_by_id: dict[str, dict],
+                        chunk_texts: dict[str, str]) -> tuple[list[dict], list[str]]:
+    """The exact answers the owner scored, found in an answer cache by id and
+    answer hash (whatever setting produced them), scored against the current
+    eval set. Returns (records, ids whose scored answer is not in the cache)."""
+    records, missing = [], []
+    for row in human_rows:
+        item = items_by_id.get(row["id"])
+        match = next((rec for rec in answers.values()
+                      if isinstance(rec, dict) and rec.get("id") == row["id"]
+                      and answer_sha(rec.get("answer", "")) == row["answer_sha"]), None)
+        if item is None or match is None:
+            missing.append(row["id"])
+            continue
+        records.append(em.score_record(dict(match), item, chunk_texts))
+    return records, missing
+
+
+def with_judgments(records: list[dict], items_by_id: dict[str, dict], cache: dict,
+                   prompt: Prompt, model: str = JUDGE_MODEL) -> list[dict]:
+    """Copies of the records with this prompt's cached judgment as "judge"."""
+    return [{**rec, "judge": cache.get(judge_key(items_by_id[rec["id"]], rec, model, prompt))}
+            for rec in records]
+
+
+def ship_check(agree: dict[str, dict | None], judged: dict[str, list[dict]],
+               old: str = "judge_v1", new: str = "judge_v2") -> list[tuple[str, bool | None]]:
+    """The D24 rule, fixed before the results: the new prompt must catch the
+    two overgeneralizations, agree with the human at least as often as the old
+    one on both scores, and never be more than one point off. None = can't
+    tell yet (judgments missing)."""
+    by_id = {r["id"]: r.get("judge") for r in judged.get(new, [])}
+    caught = [by_id.get(i) for i in OVERGENERALIZED_IDS]
+    checks: list[tuple[str, bool | None]] = [(
+        f"{new} gives faithfulness below 2 to {' and '.join(OVERGENERALIZED_IDS)}",
+        None if any(j is None for j in caught) else all(j["faithfulness"] < 2 for j in caught))]
+    a_old = (agree.get(old) or {}).get("dims") or {}
+    a_new = (agree.get(new) or {}).get("dims") or {}
+    for dim in ("faithfulness", "correctness"):
+        o, n = a_old.get(dim), a_new.get(dim)
+        checks.append((f"{dim}: exact agreement of {new} >= {old}",
+                       None if not (o and n) else n["exact"] >= o["exact"]))
+    within = [a_new.get(d) for d in ("faithfulness", "correctness")]
+    checks.append((f"{new} is never more than one point from the human",
+                   None if not all(within) else all(w["within_one"] == 1.0 for w in within)))
+    return checks
+
+
+def validation_lines(records: list[dict], human_rows: list[dict],
+                     judged: dict[str, list[dict]],
+                     agree: dict[str, dict | None]) -> list[str]:
+    """Side-by-side table (human vs each prompt, F/C) and agreement per prompt."""
+    names = list(judged)
+    human = {r["id"]: r for r in human_rows}
+    by = {n: {r["id"]: r.get("judge") for r in judged[n]} for n in names}
+
+    def fc(j):
+        return "-/-" if not j else f"{j['faithfulness']}/{j['correctness']}"
+
+    lines = ["Faithfulness/correctness per hand-scored answer:", "",
+             "| id | human | " + " | ".join(names) + " |",
+             "|---|---|" + "---|" * len(names)]
+    for rec in records:
+        h = human[rec["id"]]
+        cells = []
+        for n in names:
+            j = by[n].get(rec["id"])
+            off = bool(j) and (j["faithfulness"] != h["faithfulness"]
+                               or j["correctness"] != h["correctness"])
+            cells.append(fc(j) + (" *" if off else ""))
+        lines.append(f"| {rec['id']} | {fc(h)} | " + " | ".join(cells) + " |")
+    lines += ["", "(* = differs from the human score)", "", "Agreement with the human scores:", ""]
+    for n in names:
+        dims = (agree.get(n) or {}).get("dims") or {}
+        if not dims:
+            lines.append(f"- {n}: no judgments yet")
+            continue
+        parts = []
+        for dim in ("faithfulness", "correctness"):
+            d = dims.get(dim)
+            if d:
+                k = d["weighted_kappa"]
+                parts.append(f"{dim} {round(d['exact'] * d['n'])}/{d['n']} exact, "
+                             f"{d['within_one']:.0%} within one, kappa "
+                             + ("n/a" if k is None else f"{k:.2f}"))
+        lines.append(f"- {n}: " + "; ".join(parts))
+    return lines
+
+
 # --- files ------------------------------------------------------------------------------------
 def judge_path_for(questions_path: str | Path) -> Path:
     q = Path(questions_path)
@@ -568,6 +676,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
     ap.add_argument("--force", action="store_true",
                     help="with --sheet: overwrite a human-scores CSV that already has scores")
+    ap.add_argument("--validate", action="store_true",
+                    help="judge only the hand-scored answers with each --prompts version and "
+                         "compare with the human scores (PLAN.md D24)")
+    ap.add_argument("--prompts", default=",".join(VALIDATE_PROMPTS),
+                    help="with --validate: judge prompt versions to compare")
     args = ap.parse_args(argv)
     if not args.sheet and JUDGE_MODEL == rp.GEN_MODEL:
         # D4: a model grading its own answers inflates the scores.
@@ -593,6 +706,9 @@ def main(argv: list[str] | None = None) -> int:
                                        max_age_days=ev.default_max_age_days())
     print(f"Answers cached: {len(records)}/{total} (from {results_path.name}).")
     prompt = load_prompt()
+
+    if args.validate:
+        return _validate(args, questions_path, answers, items_by_id, chunk_texts)
 
     if args.sheet:
         csv_path = human_scores_path_for(questions_path)
@@ -649,6 +765,64 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     print("All answered items are judged. Run `make eval` to rebuild the report "
           "(no new API calls once every question is answered).")
+    return 0
+
+
+def _validate(args, questions_path: Path, answers: dict, items_by_id: dict[str, dict],
+              chunk_texts: dict[str, str]) -> int:
+    """--validate: judge the hand-scored answers with each prompt version
+    (cached judgments are reused) and print the comparison and the D24 rule."""
+    human_rows = [r for r in load_human_scores(human_scores_path_for(questions_path))
+                  if r["faithfulness"] is not None and r["correctness"] is not None]
+    if not human_rows:
+        print("error: no human scores found; nothing to validate against.", file=sys.stderr)
+        return 2
+    records, missing = find_scored_answers(human_rows, answers, items_by_id, chunk_texts)
+    print(f"Hand-scored answers found in the cache: {len(records)}/{len(human_rows)}.")
+    if missing:
+        print("error: these hand-scored answers are not in the answer cache: "
+              f"{', '.join(missing)}.\nThey came from the threshold 0.37 run (2026-11-24). "
+              "Download that run's eval-data artifact and pass its answer file with "
+              "--results <path>/questions_v2_results.json.", file=sys.stderr)
+        return 2
+    prompts = [load_prompt(prompt_path(n.strip())) for n in args.prompts.split(",") if n.strip()]
+    try:
+        rp._read_api_key()
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    judge_path = judge_path_for(questions_path)
+    cache = load_json(judge_path)
+
+    def _save(c):
+        judge_path.write_text(json.dumps(c, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    judged, agree, remaining, calls = {}, {}, [], 0
+    for prompt in prompts:
+        left = None if args.max_calls is None else max(args.max_calls - calls, 0)
+        print(f"\nJudge: {JUDGE_MODEL}, prompt {prompt.name} ({prompt.sha})")
+        try:
+            stats = run_judge(records, items_by_id, chunk_texts, make_judge_fn(JUDGE_MODEL),
+                              cache, prompt, JUDGE_MODEL, save_cache=_save, max_calls=left,
+                              sleep_between=args.sleep)
+        except rp.GeminiUnavailableError as exc:
+            print(f"\nStopped: {exc}\nJudgments so far are cached; run again.", file=sys.stderr)
+            return 3
+        calls += stats["calls"]
+        remaining += [f"{prompt.name}:{i}" for i in stats["remaining"]]
+        judged[prompt.name] = with_judgments(records, items_by_id, cache, prompt)
+        agree[prompt.name] = agreement(judged[prompt.name], human_rows)
+
+    print()
+    print("\n".join(validation_lines(records, human_rows, judged, agree)))
+    if len(judged) >= 2:
+        names = list(judged)
+        print(f"\nShip rule (PLAN.md D24), {names[-1]} vs {names[0]}:")
+        for text, ok in ship_check(agree, judged, names[0], names[-1]):
+            print(f"  [{'pass' if ok else ('?' if ok is None else 'FAIL')}] {text}")
+    if remaining:
+        print(f"\nNot judged yet ({len(remaining)}): {', '.join(remaining)}. Run again later.")
+        return 3
     return 0
 
 

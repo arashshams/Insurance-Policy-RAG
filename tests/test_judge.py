@@ -342,3 +342,70 @@ def test_gemma_judge_is_not_sent_reasoning_effort(monkeypatch):
     assert seen[1]["extra_body"] == {"reasoning_effort": "none"}
     assert seen[0]["max_tokens"] == jd.JUDGE_MAX_TOKENS >= 2048
     assert seen[0]["timeout"] == jd.JUDGE_TIMEOUT_S >= 120  # Gemma is slow
+
+
+# --- judge prompt v2 and validation against the human scores (PLAN.md D24) -----------------
+def test_judge_v2_prompt_adds_the_overgeneralization_check_and_keeps_v1():
+    v1, v2 = jd.load_prompt(jd.prompt_path("judge_v1")), jd.load_prompt(jd.prompt_path("judge_v2"))
+    assert v2.name == "judge_v2" and v2.sha != v1.sha  # its own cache entries
+    assert "overgeneralization" in v2.rubric and "did not ask for" in v2.rubric
+    assert "omitted_conditions" in v2.system and "{{rubric}}" not in v2.system
+    assert v1.sha == jd.load_prompt().sha  # judge_v1 stays the default until D24
+
+
+def test_parse_keeps_omitted_conditions_only_when_given():
+    j = jd.parse_judgment(json.dumps({"faithfulness": 1, "correctness": 2, "reason": "r",
+                                      "unsupported_claims": [],
+                                      "omitted_conditions": ["minor ailments exception"]}))
+    assert j["omitted_conditions"] == ["minor ailments exception"]
+    assert "omitted_conditions" not in jd.parse_judgment(_reply(2, 2))
+
+
+def _human(rec, f, c):
+    return {"id": rec["id"], "answer_sha": jd.answer_sha(rec["answer"]),
+            "faithfulness": f, "correctness": c}
+
+
+def test_find_scored_answers_matches_by_answer_hash_whatever_the_setting():
+    recs = _records()
+    cache = {"k037": {**recs[0], "threshold": 0.37}, "k038": {**recs[1], "answer": "changed"}}
+    rows = [_human(recs[0], 2, 2), _human(recs[1], 2, 1)]
+    found, missing = jd.find_scored_answers(rows, cache, ITEMS, CHUNKS)
+    assert [r["id"] for r in found] == ["a1"] and missing == ["a2"]
+    assert found[0]["behavior_correct"] is True  # scored, so it can be judged
+
+
+def _with_scores(recs, scores):
+    return [{**r, "judge": None if s is None else {"faithfulness": s[0], "correctness": s[1]}}
+            for r, s in zip(recs, scores)]
+
+
+def test_ship_check_applies_the_d24_rule(monkeypatch, prompt):
+    monkeypatch.setattr(jd, "OVERGENERALIZED_IDS", ("a1",))
+    recs = _records()[:3]
+    rows = [_human(recs[0], 1, 2), _human(recs[1], 2, 1), _human(recs[2], 2, 2)]
+    old = _with_scores(recs, [(2, 2), (2, 2), (2, 2)])   # misses a1's overgeneralization
+    new = _with_scores(recs, [(1, 2), (2, 1), (2, 2)])   # agrees everywhere
+    agree = {"judge_v1": jd.agreement(old, rows), "judge_v2": jd.agreement(new, rows)}
+    checks = jd.ship_check(agree, {"judge_v1": old, "judge_v2": new})
+    assert [ok for _, ok in checks] == [True, True, True, True]
+
+    worse = _with_scores(recs, [(1, 2), (0, 1), (2, 0)])  # catches a1, but 2 points off
+    agree["judge_v2"] = jd.agreement(worse, rows)
+    oks = [ok for _, ok in jd.ship_check(agree, {"judge_v1": old, "judge_v2": worse})]
+    assert oks[0] is True and False in oks[1:]
+
+    pending = _with_scores(recs, [None, (2, 1), (2, 2)])
+    agree["judge_v2"] = jd.agreement(pending, rows)
+    assert jd.ship_check(agree, {"judge_v1": old, "judge_v2": pending})[0][1] is None
+
+
+def test_validation_lines_mark_disagreements(prompt):
+    recs = _records()[:2]
+    rows = [_human(recs[0], 1, 2), _human(recs[1], 2, 1)]
+    judged = {"judge_v1": _with_scores(recs, [(2, 2), (2, 1)]),
+              "judge_v2": _with_scores(recs, [(1, 2), None])}
+    agree = {n: jd.agreement(j, rows) for n, j in judged.items()}
+    text = "\n".join(jd.validation_lines(recs, rows, judged, agree))
+    assert "| a1 | 1/2 | 2/2 * | 1/2 |" in text and "| a2 | 2/1 | 2/1 | -/- |" in text
+    assert "judge_v1: faithfulness 1/2 exact" in text

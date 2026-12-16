@@ -116,7 +116,7 @@ eval/
   questions_v2.json                 # eval set v2: 65 items, categories, pages, reference answers
   questions_v2_review.md            # generated review table for eval set v2
   reports/                          # one report per evaluation run (<set version>_<date>.md/.json)
-  prompts/judge_v1.md               # versioned judge prompt and rubric
+  prompts/judge_v1.md               # versioned judge prompt and rubric (judge_v2.md: candidate)
 tests/                              # offline tests (no API key needed)
 .github/workflows/tests.yml         # CI: lint + offline tests
 .github/workflows/smoke-eval.yml    # CI: 12-question eval with pass gates on relevant PRs
@@ -184,6 +184,8 @@ The pipeline is validated end-to-end on the free tier using an evaluation harnes
 An item passes when it shows the right behaviour and, if it should be answered, cites a passage containing its evidence. Each run prints a summary and writes a report with per-behaviour and per-category tables and every failure with its reason: `eval/reports/<set version>_<date>.md`, plus the metrics as JSON. The metric definitions are in `src/eval_metrics.py`.
 
 **LLM judge.** The checks above can't tell whether an answer's content is right. For that, a second, pinned model (`gemma-4-31b-it` by default: Google's open Gemma model, a different family from the Gemini generator) reads each answered question with the passages the system saw and the reference answer, and scores *faithfulness* (every claim supported by the passages) and *correctness* (matches the reference answer) from 0 to 2, using the rubric in `eval/prompts/judge_v1.md`. `make judge` judges the cached answers (resumable, budgeted with `ARGS="--max-calls N"`), and the next `make eval` adds a judge section to the report: share of fully correct and fully faithful answers, hallucination rate, and a strict pass rate. To check the judge itself, `make judge-sheet` writes a sample of about 20 answers to score by hand (`eval/questions_v2_judge_sheet.md` and `eval/questions_v2_human_scores.csv`); the report then shows how often the judge agrees with the human scores (exact, within one point, and weighted kappa).
+
+**Judge prompt v2 (being tested).** The hand check showed the judge misses answers that state a rule without the policy's exceptions. `eval/prompts/judge_v2.md` adds an explicit check for that and stops marking answers down for details the question didn't ask for. `make judge-validate` judges only the 20 hand-scored answers with both prompts and compares each with the human scores. v2 replaces v1 only if it catches both missed answers, agrees with the human at least as often on both scores, and is never more than one point off (PLAN.md D24).
 
 The generator model is pinned, so cached answers stay valid until the question, index, model or threshold changes; if you point `INSURANCE_RAG_GEN_MODEL` at a moving `-latest` alias instead, cached answers expire after 14 days (`--max-age-days`), since the endpoint doesn't report which version served a request. Scoring is re-applied to cached answers on every run, so editing a question's expected pages or evidence doesn't need new API calls.
 
