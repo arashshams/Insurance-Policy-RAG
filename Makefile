@@ -9,7 +9,7 @@
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
+.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet judge-validate sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
 
 help: ## Show targets and the command each one runs
 	@echo "Targets (plain command in brackets):"
@@ -22,6 +22,7 @@ help: ## Show targets and the command each one runs
 	@echo "  model-check    pinned models still available? newer? [python -m src.model_check]"
 	@echo "  judge          LLM-judge cached answers (GEMINI_API_KEY) [python -m src.judge]"
 	@echo "  judge-sheet    human scoring sheet for the judge     [python -m src.judge --sheet]"
+	@echo "  judge-validate compare judge prompts with the human scores [python -m src.judge --validate]"
 	@echo "  sweep          threshold/k retrieval sweep + MLflow  [python -m src.sweep]"
 	@echo "  mlflow-ui      open the MLflow runs on :5000          [python -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db]"
 	@echo "  mlflow-backfill load the committed reports into MLflow [python -m src.tracking]"
@@ -65,6 +66,11 @@ judge:
 
 judge-sheet:
 	$(PYTHON) -m src.judge --sheet $(ARGS)
+
+# Judge only the hand-scored answers with judge_v1 and judge_v2 and compare
+# both with the human scores (PLAN.md D24; ~40 judge calls, judge quota only).
+judge-validate:
+	$(PYTHON) -m src.judge --validate $(ARGS)
 
 # Retrieval-only sweep over threshold and k (PLAN.md M3a): embedding calls
 # only, once per question; results in eval/reports/ and MLflow (mlruns/).
