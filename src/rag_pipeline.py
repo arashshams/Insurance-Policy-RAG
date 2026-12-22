@@ -829,15 +829,17 @@ def _citation_re(valid_ids):
     return _re.compile(r"[\[(]\s*(" + one + r"(?:\s*,\s*" + one + r")*)\s*[\])]")
 
 
-def extract_citations(answer: str, valid_ids) -> tuple[str, list[str]]:
+def extract_citations(answer: str, valid_ids, known_prefixes=()) -> tuple[str, list[str]]:
     """Strip [doc_N] citation tags from an answer and return (clean_text, ids).
 
     Only ids that were actually in the retrieved context are returned (a model
     citing an id it was never shown is ignored). Order of first citation is
-    preserved; duplicates are removed.
+    preserved; duplicates are removed. known_prefixes (M6): id prefixes of
+    every document in the index, so a citation of another document's passage
+    that was not retrieved is still recognised and stripped.
     """
     valid = set(valid_ids)
-    pattern = _citation_re(valid)
+    pattern = _citation_re(valid | {f"{p}_0" for p in known_prefixes})
     cited: list[str] = []
     for group in pattern.findall(answer or ""):
         for _id in _re.split(r"\s*,\s*", group.strip()):

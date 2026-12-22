@@ -113,6 +113,7 @@ src/
   eval_set.py                       # validates eval sets, renders review tables
   guardrails.py                     # rate limiting + idle-upload cleanup
   multi_index.py                    # two-document demo index (policy + fictional schedule)
+  agent.py                          # multi-document agent: search tool, step limit, grounding
 eval/
   questions_v2.json                 # eval set v2: 65 items, categories, pages, reference answers
   questions_v2_review.md            # generated review table for eval set v2
@@ -368,7 +369,7 @@ Records live in the project's Firestore database (free tier) and are deleted aft
 
 **Also done:** experiment tracking with a threshold/k sweep (MLflow) and a prompt revision that fixed the over-refusals (64/65 on eval set v2.1).
 
-**In progress:** a stricter judge prompt checked against the hand scores, and multi-document support: the pipeline can hold several documents, and a clearly labelled fictional Schedule of Benefits (`data/fictional/`) serves as the second document for testing.
+**In progress:** a stricter judge prompt checked against the hand scores, and multi-document support: the pipeline can hold several documents, a clearly labelled fictional Schedule of Benefits (`data/fictional/`) serves as the second document for testing, and a small tool-calling agent (`src/agent.py`, no framework) decides which document to search, with at most 3 searches per question, the same relevance threshold, and "I don't know" whenever nothing relevant was found. Try it with `python -m src.agent "How much physiotherapy am I covered for?"`.
 
 ## Contributions
 
