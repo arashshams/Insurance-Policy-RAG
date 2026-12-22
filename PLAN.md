@@ -119,7 +119,12 @@ Last updated: 2026-12-11 (prompt v2 check passed; full evaluation of v2 on a tem
      (one manual full-eval run with the judge on).
      Owner decided (2026-12-16) to do both this and M6, alternating small
      PRs: M6 step 1 (document ids in the pipeline, no quota) is built while
-     the judge check runs.
+     the judge check runs. **Status (2026-12-22):** PR #56 merged; the
+     owner's local check found all 20 hand-scored answers and reused every
+     judge_v1 score, but judge_v2 got no answer yet: `gemma-4-31b-it`
+     returned 503 "high demand" on every try (Dec 17-22, also for a one-word
+     test). Retry at quiet hours; if it stays overloaded, a small nightly
+     GitHub job could run the check instead.
   3. M6 (multi-document agent; owner decided to do it, 2026-12-16), then the
      final README / resume pass.
 - **Free-tier budget:** 20 generation requests per day per project and
@@ -258,11 +263,12 @@ with exponential backoff (`_call_with_backoff`); when retries run out,
 
 ### Public API of `src/rag_pipeline.py` (use these, don't re-implement)
 
-- `build_index_from_pdf(source, persist_dir=None, collection_name=None, source_name=..., max_pages=None, max_chunks=None) -> (collection, chunks)`
+- `build_index_from_pdf(source, persist_dir=None, collection_name=None, source_name=..., max_pages=None, max_chunks=None, doc_id="policy", id_prefix="doc") -> (collection, chunks)`
+- M6: `add_document(collection, source, doc_id, id_prefix, ...) -> chunks` (adds another PDF; chunk ids `<id_prefix>_<n>`; labels a pre-M6 index's chunks `policy` in place, no re-embedding), `documents_in(collection)`, `doc_id_of(metadata)`; chunk metadata `{page, source, doc_id}` (no `doc_id` = `policy`)
 - `load_persistent_collection(persist_dir, collection_name)`, `drop_collection(collection)`
-- `retrieve_top_k(collection, query, k, threshold) -> [ {id, text, metadata, score} ]`
-- `answer_question(collection, question, k, model_name, threshold) -> (answer, pages, retrieved)`
-- `answer_question_detailed(...) -> dict` with `answer, pages, retrieved, abstained, cited_ids, citations_verified, nearest_distance, candidates, threshold, model_requested, model_resolved, finish_reason` (`candidates`: id, page and distance of all top-k chunks before the threshold; no text)
+- `retrieve_top_k(collection, query, k, threshold, doc_ids=None) -> [ {id, text, metadata, score} ]` (`doc_ids`: search only those documents)
+- `answer_question(collection, question, k, model_name, threshold, doc_ids=None) -> (answer, pages, retrieved)`
+- `answer_question_detailed(..., doc_ids=None) -> dict` with `answer, pages, sources` ({doc_id, page}), `retrieved, abstained, cited_ids, citations_verified, nearest_distance, candidates, threshold, model_requested, model_resolved, finish_reason` (`candidates`: id, page and distance of all top-k chunks before the threshold; no text)
 - `is_abstention(answer)`, `extract_citations(answer, valid_ids)`
 - Errors: `DocumentTooLargeError`, `GeminiUnavailableError`
 
@@ -620,7 +626,14 @@ Original scope:
   jsonPayload.message:"ask ok"' --limit 10 --format='table(timestamp,
   jsonPayload.seconds, jsonPayload.model, jsonPayload.fallback_reason)'`.
 
-### M6. Agentic multi-document mode — `[ ]`
+### M6. Agentic multi-document mode — `[ ]` (owner decided to do it, 2026-12-16)
+
+Steps: (1) document ids in the pipeline `[x]` (branch `m6-doc-ids`; no API
+calls; demo index, prompt and fingerprint `fb611818750e` unchanged);
+(2) fictional second document + a separate two-document demo index (reuses
+the policy's stored embeddings); (3) agent with tools; (4) multi-document
+eval questions; (5) nightly evaluation; (6) compare, decide, ship.
+
 
 - Multi-document support in the shared pipeline (document id in metadata,
   per-document retrieval).
@@ -975,3 +988,11 @@ sections. 2–3 resume bullets, describing only what was built.
   Branch `judge-v2`: `eval/prompts/judge_v2.md`, `make judge-validate`
   (side-by-side table, agreement per prompt, D24 rule), judge max tokens
   4096; 5 offline tests (203 pass).
+- **2026-12-17 to 22 — judge check blocked by gemma overload; M6 step 1.**
+  The owner's `make judge-validate` (conda env `insurance-rag`) found all
+  20 hand-scored answers and reused judge_v1's scores; judge_v2 stopped at
+  once each time: a one-word test showed `gemma-4-31b-it` answering 503
+  "high demand". Branch `m6-doc-ids`: document ids in chunk metadata,
+  `add_document`, `doc_ids` search filter, citations and `sources` across
+  documents; pre-M6 indexes count as one `policy` document; demo index,
+  prompt and pipeline fingerprint unchanged; 7 offline tests (210 pass).

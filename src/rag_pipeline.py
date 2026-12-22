@@ -473,13 +473,62 @@ def extract_pages(source, max_pages=None):
     return pages
 
 
-def chunk_pages(pages, source_name="policy.pdf"):
+# --- documents in one index (PLAN.md M6) --------------------------------------
+# Every chunk carries a document id in its metadata ("doc_id"). An index
+# built before M6 has none: all its chunks belong to DEFAULT_DOC_ID. The
+# first document keeps the historical chunk ids (doc_0, doc_1, ...); another
+# document gets its own id prefix (e.g. amend_0), so ids and citations from
+# different documents never collide.
+DEFAULT_DOC_ID = "policy"
+DEFAULT_ID_PREFIX = "doc"
+_DOC_ID_RE = _re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+_ID_PREFIX_RE = _re.compile(r"^[a-z]{1,12}$")
+
+
+def _check_document_names(doc_id: str, id_prefix: str) -> None:
+    if not _DOC_ID_RE.match(doc_id or ""):
+        raise ValueError(f"doc_id must be lowercase letters, digits or '-', got {doc_id!r}")
+    if not _ID_PREFIX_RE.match(id_prefix or ""):
+        raise ValueError(f"id_prefix must be 1-12 lowercase letters, got {id_prefix!r}")
+
+
+def doc_id_of(metadata) -> str:
+    """The document a chunk belongs to (DEFAULT_DOC_ID for pre-M6 indexes)."""
+    return (metadata or {}).get("doc_id") or DEFAULT_DOC_ID
+
+
+def documents_in(collection) -> list[str]:
+    """Sorted document ids present in a collection (no embedding calls)."""
+    metas = collection.get(include=["metadatas"]).get("metadatas") or []
+    return sorted({doc_id_of(m) for m in metas})
+
+
+def _doc_filter(collection, doc_ids) -> dict | None:
+    """Chroma `where` filter for a search limited to these documents, or None
+    when no filter is needed (none asked for, or every document is asked
+    for: also the case for a pre-M6 index, whose chunks have no doc_id)."""
+    if not doc_ids:
+        return None
+    wanted = list(dict.fromkeys(doc_ids))
+    present = documents_in(collection)
+    unknown = [d for d in wanted if d not in present]
+    if unknown:
+        raise ValueError(f"unknown document(s) {unknown}; this index has {present}")
+    if set(wanted) >= set(present):
+        return None
+    return {"doc_id": wanted[0]} if len(wanted) == 1 else {"doc_id": {"$in": wanted}}
+
+
+def chunk_pages(pages, source_name="policy.pdf", doc_id=DEFAULT_DOC_ID,
+                id_prefix=DEFAULT_ID_PREFIX):
     """Split per-page text into overlapping chunks (calibrated splitter).
 
-    Returns a list of chunk dicts: {"id", "text", "page", "source"}.
+    Returns a list of chunk dicts: {"id", "text", "page", "source", "doc_id"}.
     Splitting is done per page so page numbers stay accurate in metadata.
-    Empty pages and low-quality (scrambled) pages are skipped.
+    Empty pages and low-quality (scrambled) pages are skipped. Ids are
+    "<id_prefix>_<n>" (doc_0, doc_1, ... for the first document).
     """
+    _check_document_names(doc_id, id_prefix)
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
     splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
@@ -501,10 +550,11 @@ def chunk_pages(pages, source_name="policy.pdf"):
             if not piece:
                 continue
             chunks.append({
-                "id": f"doc_{idx}",
+                "id": f"{id_prefix}_{idx}",
                 "text": piece,
                 "page": pg["page"],
                 "source": source_name,
+                "doc_id": doc_id,
             })
             idx += 1
     return chunks
@@ -535,11 +585,74 @@ def _get_chroma_client(persist_dir):
     return chromadb.EphemeralClient(settings=_chroma_settings())
 
 
+def _chunk_metadata(c: dict) -> dict:
+    return {"page": c["page"], "source": c["source"],
+            "doc_id": c.get("doc_id") or DEFAULT_DOC_ID}
+
+
+def _chunks_from_pdf(source, source_name, doc_id, id_prefix, max_pages, max_chunks):
+    pages = extract_pages(source, max_pages=max_pages)
+    if doc_id == DEFAULT_DOC_ID and id_prefix == DEFAULT_ID_PREFIX:
+        chunks = chunk_pages(pages, source_name=source_name)
+    else:
+        chunks = chunk_pages(pages, source_name=source_name, doc_id=doc_id,
+                             id_prefix=id_prefix)
+    if not chunks:
+        raise RuntimeError("No usable text extracted from the PDF.")
+    if max_chunks is not None and len(chunks) > max_chunks:
+        raise DocumentTooLargeError(
+            f"This PDF splits into {len(chunks)} chunks; the limit is {max_chunks}."
+        )
+    return chunks
+
+
+def _add_chunks(collection, chunks: list[dict]) -> None:
+    texts = [c["text"] for c in chunks]
+    embeddings = embed_texts(texts)
+    collection.add(
+        ids=[c["id"] for c in chunks],
+        documents=texts,
+        metadatas=[_chunk_metadata(c) for c in chunks],
+        embeddings=embeddings,
+    )
+
+
+def add_document(collection, source, doc_id: str, id_prefix: str,
+                 source_name: str | None = None, max_pages=None, max_chunks=None):
+    """Add another PDF to an existing collection as document `doc_id`, with
+    chunk ids "<id_prefix>_<n>". Returns the new chunks.
+
+    Refuses a doc_id that is already in the collection or an id prefix that
+    its chunks already use. Chunks of a pre-M6 index (no doc_id) are first
+    labelled DEFAULT_DOC_ID in place (a metadata update: no embedding calls),
+    so a search filtered to that document still finds them. Only the new
+    document's chunks are embedded."""
+    _check_document_names(doc_id, id_prefix)
+    got = collection.get(include=["metadatas"])
+    ids, metas = got.get("ids") or [], got.get("metadatas") or []
+    present = sorted({doc_id_of(m) for m in metas})
+    if doc_id in present:
+        raise ValueError(f"document {doc_id!r} is already in this index")
+    if any(i.startswith(f"{id_prefix}_") for i in ids):
+        raise ValueError(f"chunk ids with prefix {id_prefix!r} already exist in this index")
+    chunks = _chunks_from_pdf(source, source_name or f"{doc_id}.pdf", doc_id, id_prefix,
+                              max_pages, max_chunks)
+    unlabelled = [(i, m) for i, m in zip(ids, metas) if not (m or {}).get("doc_id")]
+    if unlabelled:
+        collection.update(ids=[i for i, _ in unlabelled],
+                          metadatas=[{**(m or {}), "doc_id": DEFAULT_DOC_ID}
+                                     for _, m in unlabelled])
+    _add_chunks(collection, chunks)
+    return chunks
+
+
 def build_index_from_pdf(source, persist_dir=None,
                          collection_name=None,
                          source_name="policy.pdf",
                          max_pages=None,
-                         max_chunks=None):
+                         max_chunks=None,
+                         doc_id=DEFAULT_DOC_ID,
+                         id_prefix=DEFAULT_ID_PREFIX):
     """Build a Chroma collection from a PDF and return (collection, chunks).
 
     persist_dir=None  -> in-memory (shipped-app path, nothing persisted)
@@ -566,14 +679,7 @@ def build_index_from_pdf(source, persist_dir=None,
 
             collection_name = f"upload_{uuid.uuid4().hex}"
 
-    pages = extract_pages(source, max_pages=max_pages)
-    chunks = chunk_pages(pages, source_name=source_name)
-    if not chunks:
-        raise RuntimeError("No usable text extracted from the PDF.")
-    if max_chunks is not None and len(chunks) > max_chunks:
-        raise DocumentTooLargeError(
-            f"This PDF splits into {len(chunks)} chunks; the limit is {max_chunks}."
-        )
+    chunks = _chunks_from_pdf(source, source_name, doc_id, id_prefix, max_pages, max_chunks)
 
     client = _get_chroma_client(persist_dir)
 
@@ -587,14 +693,7 @@ def build_index_from_pdf(source, persist_dir=None,
         metadata={"hnsw:space": "cosine"},
     )
 
-    texts = [c["text"] for c in chunks]
-    embeddings = embed_texts(texts)
-    collection.add(
-        ids=[c["id"] for c in chunks],
-        documents=texts,
-        metadatas=[{"page": c["page"], "source": c["source"]} for c in chunks],
-        embeddings=embeddings,
-    )
+    _add_chunks(collection, chunks)
     return collection, chunks
 
 
@@ -715,8 +814,19 @@ def pipeline_fingerprint() -> str:
     }
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
-# Matches one citation group: [doc_3], [doc_3, doc_7] or the (doc_3) variant
+# Matches one citation group: [doc_3], [doc_3, doc_7] or the (doc_3) variant.
+# Other documents' chunk ids (e.g. amend_2, M6) are matched only when such
+# ids are in the context, so a single-document answer is parsed as before.
 _CITATION_RE = _re.compile(r"[\[(]\s*(doc_\d+(?:\s*,\s*doc_\d+)*)\s*[\])]")
+
+
+def _citation_re(valid_ids):
+    prefixes = {i.rsplit("_", 1)[0] for i in valid_ids if "_" in i} - {DEFAULT_ID_PREFIX}
+    prefixes = sorted(p for p in prefixes if _ID_PREFIX_RE.match(p))
+    if not prefixes:
+        return _CITATION_RE
+    one = "(?:" + "|".join([DEFAULT_ID_PREFIX] + prefixes) + r")_\d+"
+    return _re.compile(r"[\[(]\s*(" + one + r"(?:\s*,\s*" + one + r")*)\s*[\])]")
 
 
 def extract_citations(answer: str, valid_ids) -> tuple[str, list[str]]:
@@ -727,26 +837,32 @@ def extract_citations(answer: str, valid_ids) -> tuple[str, list[str]]:
     preserved; duplicates are removed.
     """
     valid = set(valid_ids)
+    pattern = _citation_re(valid)
     cited: list[str] = []
-    for group in _CITATION_RE.findall(answer or ""):
+    for group in pattern.findall(answer or ""):
         for _id in _re.split(r"\s*,\s*", group.strip()):
             if _id in valid and _id not in cited:
                 cited.append(_id)
-    clean = _CITATION_RE.sub("", answer or "")
+    clean = pattern.sub("", answer or "")
     clean = _re.sub(r"[ \t]+([.,;:!?])", r"\1", clean)   # "covered ." -> "covered."
     clean = _re.sub(r"[ \t]{2,}", " ", clean).strip()
     return clean, cited
 
 
-def _query_chunks(collection, query, k=K_DEFAULT):
-    """Embed the query and return the k nearest chunks, UNFILTERED, as
-    {"id", "text", "metadata", "score"} dicts (score = cosine distance)."""
+def _query_chunks(collection, query, k=K_DEFAULT, doc_ids=None):
+    """Embed the query and return the k nearest chunks, UNFILTERED by the
+    threshold, as {"id", "text", "metadata", "score"} dicts (score = cosine
+    distance). doc_ids limits the search to those documents (M6)."""
+    where = _doc_filter(collection, doc_ids)
     q_emb = embed_query(query)
-    results = collection.query(
+    query_kwargs = dict(
         query_embeddings=[q_emb],
         n_results=k,
         include=["documents", "metadatas", "distances"],
     )
+    if where:
+        query_kwargs["where"] = where
+    results = collection.query(**query_kwargs)
     ids = results["ids"][0]
     docs_text = results["documents"][0]
     metadatas = results["metadatas"][0]
@@ -764,14 +880,24 @@ def _apply_threshold(hits, threshold):
     return [h for h in hits if h["score"] is None or h["score"] <= threshold]
 
 
-def retrieve_top_k(collection, query, k=K_DEFAULT, threshold=DISTANCE_THRESHOLD):
-    """Return the k nearest chunks whose cosine distance <= threshold.
+def retrieve_top_k(collection, query, k=K_DEFAULT, threshold=DISTANCE_THRESHOLD,
+                   doc_ids=None):
+    """Return the k nearest chunks whose cosine distance <= threshold
+    (optionally only from the documents in doc_ids).
 
     Results above the threshold are dropped, so an off-topic query returns an
     empty list instead of forcing in irrelevant chunks. Each hit is a dict:
     {"id", "text", "metadata", "score"}.
     """
-    return _apply_threshold(_query_chunks(collection, query, k=k), threshold)
+    return _apply_threshold(_query_chunks(collection, query, k=k, doc_ids=doc_ids), threshold)
+
+
+def _sources_of(chunks) -> list[dict]:
+    """(document, page) pairs of these chunks, sorted, without duplicates."""
+    pairs = {(doc_id_of(c.get("metadata")), c.get("metadata", {}).get("page"))
+             for c in chunks
+             if isinstance(c, dict) and c.get("metadata", {}).get("page") is not None}
+    return [{"doc_id": d, "page": p} for d, p in sorted(pairs)]
 
 
 def _pages_of(chunks) -> list:
@@ -785,12 +911,16 @@ def _pages_of(chunks) -> list:
 def answer_question_detailed(collection, question, k=K_DEFAULT,
                              model_name=GEN_MODEL,
                              threshold=DISTANCE_THRESHOLD,
-                             fallback_model: str | None = None) -> dict:
+                             fallback_model: str | None = None,
+                             doc_ids=None) -> dict:
     """Retrieve grounded context, generate an answer, and report how it was made.
 
     Returns a dict:
       answer              final answer text (citation tags stripped)
       pages               cited page numbers (see citations_verified)
+      sources             the same pages with their document, as
+                          {"doc_id", "page"} (M6; one document per index
+                          before M6, so doc_id is "policy" there)
       retrieved           chunks that passed the threshold
       abstained           is_abstention(answer) - the single shared definition
       cited_ids           chunk ids the model cited that were in its context
@@ -824,9 +954,12 @@ def answer_question_detailed(collection, question, k=K_DEFAULT,
     fallback_model (serving only; the evaluation leaves it None): when given
     and different from model_name, the primary model gets a single attempt
     and, if Gemini is unavailable for it, the fallback model answers instead.
+
+    doc_ids (M6): search only these documents of a multi-document index;
+    None searches every document.
     """
     started = time.monotonic()
-    all_hits = _query_chunks(collection, question, k=k)
+    all_hits = _query_chunks(collection, question, k=k, doc_ids=doc_ids)
     retrieve_s = round(time.monotonic() - started, 3)
     retrieved = _apply_threshold(all_hits, threshold)
     distances = [h["score"] for h in all_hits if h["score"] is not None]
@@ -834,6 +967,7 @@ def answer_question_detailed(collection, question, k=K_DEFAULT,
     result = {
         "answer": IDK_ANSWER,
         "pages": [],
+        "sources": [],
         "retrieved": retrieved,
         "abstained": True,
         "cited_ids": [],
@@ -946,15 +1080,16 @@ def answer_question_detailed(collection, question, k=K_DEFAULT,
 
     if cited_ids:
         cited_chunks = [r for r in retrieved if r["id"] in set(cited_ids)]
-        pages = _pages_of(cited_chunks)
         verified = True
     else:
-        pages = _pages_of(retrieved)
+        cited_chunks = retrieved
         verified = False
+    pages = _pages_of(cited_chunks)
 
     result.update(
         answer=answer_text,
         pages=pages,
+        sources=_sources_of(cited_chunks),
         abstained=False,
         cited_ids=cited_ids,
         citations_verified=verified,
@@ -963,7 +1098,7 @@ def answer_question_detailed(collection, question, k=K_DEFAULT,
 
 
 def answer_question(collection, question, k=K_DEFAULT, model_name=GEN_MODEL,
-                    threshold=DISTANCE_THRESHOLD):
+                    threshold=DISTANCE_THRESHOLD, doc_ids=None):
     """Retrieve grounded context and generate an answer.
 
     Returns (answer_text, pages, retrieved). `pages` are the pages of the
@@ -972,6 +1107,7 @@ def answer_question(collection, question, k=K_DEFAULT, model_name=GEN_MODEL,
     answer_question_detailed() for abstention / citation / distance metadata.
     """
     r = answer_question_detailed(
-        collection, question, k=k, model_name=model_name, threshold=threshold
+        collection, question, k=k, model_name=model_name, threshold=threshold,
+        doc_ids=doc_ids,
     )
     return r["answer"], r["pages"], r["retrieved"]
