@@ -628,10 +628,20 @@ Original scope:
 
 ### M6. Agentic multi-document mode — `[ ]` (owner decided to do it, 2026-12-16)
 
-Steps: (1) document ids in the pipeline `[x]` (branch `m6-doc-ids`; no API
-calls; demo index, prompt and fingerprint `fb611818750e` unchanged);
-(2) fictional second document + a separate two-document demo index (reuses
-the policy's stored embeddings); (3) agent with tools; (4) multi-document
+Steps: (1) document ids in the pipeline `[x]` (PR #57; no API calls; demo
+index, prompt and fingerprint `fb611818750e` unchanged);
+(2) fictional second document + a separate two-document demo index
+(branch `m6-schedule`): owner chose a **fictional Schedule of Benefits**
+(option A, 2026-12-22): the policy refers to it for amounts, so questions
+like "how much physio?" need both documents and the 4 defer items get a
+cross-document answer. `data/fictional/schedule_of_benefits.md` (source,
+no real insurer's name) -> `.pdf` (every page labelled FICTIONAL TEST
+DOCUMENT; `scripts/make_fictional_schedule_pdf.py`, reportlab in
+requirements-dev); `make build-multi-index` (`src/multi_index.py`) copies
+the policy's 38 chunks with their stored embeddings from `app/demo_index/`
+(no calls, unchanged) and embeds only the schedule (doc_id `schedule`,
+chunk ids `sched_N`) into `app/demo_index_multi/` (not in the Docker image
+yet). The owner builds and commits that index (needs the key); (3) agent with tools; (4) multi-document
 eval questions; (5) nightly evaluation; (6) compare, decide, ship.
 
 
@@ -996,3 +1006,10 @@ sections. 2–3 resume bullets, describing only what was built.
   `add_document`, `doc_ids` search filter, citations and `sources` across
   documents; pre-M6 indexes count as one `policy` document; demo index,
   prompt and pipeline fingerprint unchanged; 7 offline tests (210 pass).
+- **2026-12-22 — M6 step 1 merged (PR #57); step 2 built.** Owner chose a
+  fictional Schedule of Benefits as the second document. Branch
+  `m6-schedule`: the document (Markdown source + generated PDF, labelled
+  fictional on every page), `make build-multi-index`, data/README and
+  README notes; 5 offline tests (214 pass, 1 skipped until the index is
+  committed). The two-document index is built by the owner (a few
+  embedding calls) and committed on the same branch.
