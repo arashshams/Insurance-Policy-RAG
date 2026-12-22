@@ -112,6 +112,7 @@ src/
   tracking.py                       # logs every evaluation report to MLflow
   eval_set.py                       # validates eval sets, renders review tables
   guardrails.py                     # rate limiting + idle-upload cleanup
+  multi_index.py                    # two-document demo index (policy + fictional schedule)
 eval/
   questions_v2.json                 # eval set v2: 65 items, categories, pages, reference answers
   questions_v2_review.md            # generated review table for eval set v2
@@ -129,6 +130,7 @@ docs/DEPLOY.md                      # step-by-step Cloud Run deployment
 .streamlit/config.toml              # Streamlit server settings (upload size cap)
 data/
   documents/                        # local policy PDF (NOT committed — privacy)
+  fictional/                        # FICTIONAL Schedule of Benefits (.md source + .pdf), for M6 tests
 Makefile                            # setup / test / lint / eval / run-app / run-api
 PLAN.md                             # upgrade roadmap, decisions and progress log
 requirements.txt                    # pinned runtime dependencies
@@ -366,7 +368,7 @@ Records live in the project's Firestore database (free tier) and are deleted aft
 
 **Also done:** experiment tracking with a threshold/k sweep (MLflow) and a prompt revision that fixed the over-refusals (64/65 on eval set v2.1).
 
-**Next steps:** a stricter judge prompt checked against the hand scores, and multi-document support (policy + amendments).
+**In progress:** a stricter judge prompt checked against the hand scores, and multi-document support: the pipeline can hold several documents, and a clearly labelled fictional Schedule of Benefits (`data/fictional/`) serves as the second document for testing.
 
 ## Contributions
 

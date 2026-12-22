@@ -9,7 +9,7 @@
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet judge-validate sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
+.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet judge-validate build-multi-index sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
 
 help: ## Show targets and the command each one runs
 	@echo "Targets (plain command in brackets):"
@@ -23,6 +23,7 @@ help: ## Show targets and the command each one runs
 	@echo "  judge          LLM-judge cached answers (GEMINI_API_KEY) [python -m src.judge]"
 	@echo "  judge-sheet    human scoring sheet for the judge     [python -m src.judge --sheet]"
 	@echo "  judge-validate compare judge prompts with the human scores [python -m src.judge --validate]"
+	@echo "  build-multi-index two-document demo index (policy + fictional schedule) [python -m src.multi_index]"
 	@echo "  sweep          threshold/k retrieval sweep + MLflow  [python -m src.sweep]"
 	@echo "  mlflow-ui      open the MLflow runs on :5000          [python -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db]"
 	@echo "  mlflow-backfill load the committed reports into MLflow [python -m src.tracking]"
@@ -71,6 +72,12 @@ judge-sheet:
 # both with the human scores (PLAN.md D24; ~40 judge calls, judge quota only).
 judge-validate:
 	$(PYTHON) -m src.judge --validate $(ARGS)
+
+# Two-document demo index (PLAN.md M6): copies the policy's chunks and stored
+# embeddings from app/demo_index/ (no calls) and embeds only the fictional
+# Schedule of Benefits (a few calls). app/demo_index/ is not changed.
+build-multi-index:
+	$(PYTHON) -m src.multi_index $(ARGS)
 
 # Retrieval-only sweep over threshold and k (PLAN.md M3a): embedding calls
 # only, once per question; results in eval/reports/ and MLflow (mlruns/).
