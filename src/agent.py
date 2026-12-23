@@ -2,10 +2,18 @@
 agent.py — multi-document question answering with a small tool-calling agent
 (PLAN.md M6 step 3).
 
-The model gets one tool, `search(document, query)`, over a multi-document
-index (app/demo_index_multi/: the sample policy and the FICTIONAL Schedule of
-Benefits). It decides which document to search and what for, may search
-again, and then answers with passage citations, or says "I don't know".
+Before the model is called, the question itself is searched across all
+documents (no generation call), so the agent starts from at least what the
+single-document pipeline would retrieve. The model then has one tool,
+`search(document, query)`, over the multi-document index
+(app/demo_index_multi/: the sample policy and the FICTIONAL Schedule of
+Benefits): it may search a document again with its own wording, and then
+answers with passage citations, or says "I don't know".
+
+Searches must be full questions or descriptive phrases: the 0.38 threshold
+was calibrated on questions, and a one-word search ("physiotherapy") sits at
+0.42-0.50 from every passage, so it finds nothing (owner's check,
+2026-12-22).
 
 A plain loop over the same Gemini client the pipeline uses (no agent
 framework), with the pipeline's guarantees:
@@ -57,7 +65,7 @@ AGENT_SYSTEM_TEMPLATE = """
 You are an assistant that answers questions about one insured person's coverage, using only passages from these documents:
 {documents}
 
-Use the search tool to find passages. Search the document most likely to hold the answer; if the policy says a detail is in the Schedule of Benefits, search the schedule for it. You may search up to {max_searches} times in total. Each passage starts with its id in square brackets, e.g. [doc_12] or [sched_0].
+The question has already been searched in all documents; the passages found are given with it. If they are not enough, use the search tool: search the document most likely to hold the answer, and if the policy says a detail is in the Schedule of Benefits, search the schedule for it. Write each search as a full question or a descriptive phrase (for example "What is the maximum for paramedical services such as physiotherapy?"), never a single word: one-word searches find nothing. You may search up to {max_searches} more times. If nothing relevant was found and the question is not about this coverage, answer at once. Each passage starts with its id in square brackets, e.g. [doc_12] or [sched_0].
 
 When you have what you need, reply with the final answer as plain text (no tool call). Rules for the final answer:
 1. Answer only from the passages you found. If they do not contain the information needed, respond exactly with: "I don't know" and nothing else.
@@ -80,7 +88,9 @@ SEARCH_TOOL = {
             "type": "object",
             "properties": {
                 "document": {"type": "string", "description": "Document id to search."},
-                "query": {"type": "string", "description": "What to look for."},
+                "query": {"type": "string", "description": "A full question or descriptive "
+                          "phrase, e.g. 'What is the annual maximum for hearing aids?'. "
+                          "Single words find nothing."},
             },
             "required": ["document", "query"],
         },
@@ -107,6 +117,12 @@ def _assistant_message(msg) -> dict:
                            for tc in msg.tool_calls]}
 
 
+def _format_passages(kept: list[dict]) -> str:
+    return "\n\n---\n\n".join(
+        f"[{h['id']}] (document {rp.doc_id_of(h['metadata'])}, page "
+        f"{h['metadata'].get('page')}) {h['text']}" for h in kept)
+
+
 def _run_search(collection, documents, args_json, k, threshold):
     """Execute one search tool call: (tool reply text, all hits, kept hits, step)."""
     try:
@@ -127,10 +143,7 @@ def _run_search(collection, documents, args_json, k, threshold):
     step["found"] = [h["id"] for h in kept]
     if not kept:
         return f"No passage in {doc} is close enough to this query.", hits, kept, step
-    reply = "\n\n---\n\n".join(
-        f"[{h['id']}] (document {rp.doc_id_of(h['metadata'])}, page "
-        f"{h['metadata'].get('page')}) {h['text']}" for h in kept)
-    return reply, hits, kept, step
+    return _format_passages(kept), hits, kept, step
 
 
 def answer_with_agent(collection, question: str, k: int = rp.K_DEFAULT,
@@ -143,22 +156,36 @@ def answer_with_agent(collection, question: str, k: int = rp.K_DEFAULT,
     (answer, pages, sources, retrieved, abstained, cited_ids,
     citations_verified, nearest_distance, candidates, threshold,
     model_requested, model_used, finish_reason, generation_calls, timings)
-    plus `steps`: one entry per search ({tool, document, query, found} and
-    `error` for a refused call) and `stop`: why the loop ended
-    ("answered", "no_passages", "search_limit")."""
+    plus `steps`: one entry per search ({tool, document, query, found};
+    `automatic` for the first search with the question itself, `error` for
+    a refused call) and `stop`: why the loop ended ("answered",
+    "no_passages", "search_limit")."""
     started = time.monotonic()
     documents = rp.documents_in(collection)
-    messages = [{"role": "system", "content": system_message(documents, max_searches)},
-                {"role": "user", "content": question}]
     retrieved: dict[str, dict] = {}
     candidates: dict[str, dict] = {}
+    # Automatic first search: the question itself, in every document (an
+    # embedding call, no generation call).
+    first_hits = rp._query_chunks(collection, question, k=k)
+    first_kept = rp._apply_threshold(first_hits, threshold)
+    for h in first_hits:
+        candidates.setdefault(h["id"], h)
+    for h in first_kept:
+        retrieved.setdefault(h["id"], h)
+    found = (_format_passages(first_kept) if first_kept
+             else "No passage in any document is close enough to the question.")
+    messages = [{"role": "system", "content": system_message(documents, max_searches)},
+                {"role": "user", "content": f"Question: {question}\n\nPassages found for "
+                                            f"the question in all documents:\n\n{found}"}]
     result = {
         "answer": rp.IDK_ANSWER, "pages": [], "sources": [], "retrieved": [],
         "abstained": True, "cited_ids": [], "citations_verified": False,
         "nearest_distance": None, "candidates": [], "threshold": threshold,
         "model_requested": model_name, "model_used": None, "model_resolved": None,
         "finish_reason": None, "generation_calls": 0, "fallback_used": False,
-        "fallback_reason": None, "steps": [], "stop": None,
+        "fallback_reason": None, "stop": None,
+        "steps": [{"tool": "search", "document": "all", "query": question,
+                   "found": [h["id"] for h in first_kept], "automatic": True}],
         "timings": {"total_s": None},
     }
     client = rp.get_client()
@@ -253,9 +280,10 @@ def main(argv: list[str] | None = None) -> int:
     except rp.GeminiUnavailableError as exc:
         print(f"Stopped: {exc}", file=sys.stderr)
         return 3
-    for i, s in enumerate(r["steps"], 1):
+    for i, s in enumerate(r["steps"]):
         found = ", ".join(s.get("found") or []) or s.get("error") or "nothing close enough"
-        print(f"step {i}: search {s.get('document')!r} for {s.get('query')!r} -> {found}")
+        who = "automatic" if s.get("automatic") else f"step {i}"
+        print(f"{who}: search {s.get('document')!r} for {s.get('query')!r} -> {found}")
     print(f"\n{r['answer']}\n")
     src = ", ".join(f"{s['doc_id']} p.{s['page']}" for s in r["sources"]) or "none"
     print(f"Sources: {src}\nGeneration calls: {r['generation_calls']}; stop: {r['stop']}")

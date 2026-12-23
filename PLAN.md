@@ -645,7 +645,13 @@ yet). The owner builds and commits that index (needs the key); (3) agent with to
 loop over LangGraph, 2026-12-22: no new dependency, same client, retries
 and quota handling): `src/agent.py` gives the model one tool,
 `search(document, query)` (same threshold), documents described in its
-system message (prompt v2's safety rules included); at most 3 searches +
+system message (prompt v2's safety rules included). Owner's first real
+try (2026-12-22): tool calling worked, but the model searched single
+words and found nothing (one-word searches sit at 0.42-0.50 from every
+passage; full questions at 0.28-0.37, schedule included). Fix: an
+automatic first search with the question itself in all documents (no
+generation call; never less than the pipeline retrieves) and an
+instruction to write searches as full questions; at most 3 searches +
 1 answer (`INSURANCE_RAG_AGENT_MAX_SEARCHES`); grounding: nothing
 retrieved -> exactly "I don't know" (no extra call when the limit is hit
 with nothing found), only retrieved ids count as citations; returns the
@@ -1026,6 +1032,8 @@ sections. 2–3 resume bullets, describing only what was built.
   green); step 3 built.** Owner chose the plain tool-calling loop. Branch
   `m6-agent`: `src/agent.py` (search tool, step limit, grounding, steps
   trace), `python -m src.agent "question"` to try it, `extract_citations`
-  strips any document's citation ids (`known_prefixes`); 10 offline tests
-  with a scripted fake model (225 pass). Next: owner tries 2-3 questions
+  strips any document's citation ids (`known_prefixes`); after the
+  owner's first try, an automatic first search with the question and
+  full-question searches; 11 offline tests with a scripted fake model
+  (226 pass). Next: owner tries 2-3 questions
   (2-4 generation calls each); then step 4 (multi-document eval questions).
