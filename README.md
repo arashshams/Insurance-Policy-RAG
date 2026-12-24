@@ -117,6 +117,7 @@ src/
 eval/
   questions_v2.json                 # eval set v2: 65 items, categories, pages, reference answers
   questions_v2_review.md            # generated review table for eval set v2
+  questions_multi.json              # M6: 22 questions over the policy + fictional schedule
   reports/                          # one report per evaluation run (<set version>_<date>.md/.json)
   prompts/judge_v1.md               # versioned judge prompt and rubric (judge_v2.md: candidate)
 tests/                              # offline tests (no API key needed)
@@ -369,7 +370,7 @@ Records live in the project's Firestore database (free tier) and are deleted aft
 
 **Also done:** experiment tracking with a threshold/k sweep (MLflow) and a prompt revision that fixed the over-refusals (64/65 on eval set v2.1).
 
-**In progress:** a stricter judge prompt checked against the hand scores, and multi-document support: the pipeline can hold several documents, a clearly labelled fictional Schedule of Benefits (`data/fictional/`) serves as the second document for testing, and a small tool-calling agent (`src/agent.py`, no framework) starts from a search of the question itself across all documents, then decides which document to search next (full-question searches; at most 3 more per question), the same relevance threshold, and "I don't know" whenever nothing relevant was found. Try it with `python -m src.agent "How much physiotherapy am I covered for?"`.
+**In progress:** a stricter judge prompt checked against the hand scores, and multi-document support: the pipeline can hold several documents, a clearly labelled fictional Schedule of Benefits (`data/fictional/`) serves as the second document for testing, and a small tool-calling agent (`src/agent.py`, no framework) starts from a search of the question itself across all documents, then decides which document to search next (full-question searches; at most 3 more per question), the same relevance threshold, and "I don't know" whenever nothing relevant was found. Try it with `python -m src.agent "How much physiotherapy am I covered for?"`. Its evaluation set, `eval/questions_multi.json` (22 questions: 9 that need both documents, schedule-only, "not in your plan", policy-only controls, out-of-scope and adversarial), names the document of every expected page and evidence phrase; an answer passes only if it cites evidence from every document the question needs (`make eval-agent`).
 
 ## Contributions
 

@@ -657,7 +657,18 @@ retrieved -> exactly "I don't know" (no extra call when the limit is hit
 with nothing found), only retrieved ids count as citations; returns the
 pipeline's fields plus `steps` and `stop`; Gemini tool turns are sent back
 with `model_dump` (keeps thought signatures); (4) multi-document
-eval questions; (5) nightly evaluation; (6) compare, decide, ship.
+eval questions (branch `m6-eval-set`): `eval/questions_multi.json`
+(version m1.0, 22 items: 9 both_docs, 3 schedule_only, 2 not_in_plan, 3
+policy_only, 3 out-of-scope, 2 adversarial); expected_sources and
+evidence carry a doc_id; scoring compares (document, page) pairs and
+requires cited evidence from EVERY document an item's evidence comes
+from (`docs_missing`); harness `--agent` (`make eval-agent`): agent
+answers cached under their own keys (pipeline keys unchanged) and
+`agent.agent_fingerprint()`, records keep `sources`, `retrieved_sources`,
+`steps`; reports get an `_agent` suffix. The set avoids the one
+disagreement between the documents (travel overall maximum: $5 million
+per incident in the policy vs $1,000,000 per trip in the fictional
+schedule; fix the schedule if it ever matters); (5) nightly evaluation; (6) compare, decide, ship.
 
 
 - Multi-document support in the shared pipeline (document id in metadata,
@@ -1037,3 +1048,10 @@ sections. 2–3 resume bullets, describing only what was built.
   full-question searches; 11 offline tests with a scripted fake model
   (226 pass). Next: owner tries 2-3 questions
   (2-4 generation calls each); then step 4 (multi-document eval questions).
+- **2026-12-24 — M6 step 3 merged (PR #59); step 4 built.** Owner's real
+  try after the fix: "How much physiotherapy am I covered for?" answered
+  from both documents in 1 generation call (automatic search found
+  doc_13, doc_9, doc_7, sched_0). Branch `m6-eval-set`: the 22-question
+  multi-document set + review table, document-aware validation and
+  scoring, `--agent` in the harness, `make eval-agent`; 7 offline tests
+  (233 pass). Next: owner reviews the questions; step 5 runs them.

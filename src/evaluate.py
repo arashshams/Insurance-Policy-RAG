@@ -40,6 +40,9 @@ Run from the repo root (needs GEMINI_API_KEY):
     python -m src.evaluate --no-cache           # fresh answers for everything
     python -m src.evaluate --pdf my_policy.pdf --questions my_questions.json
                                                 # calibrate a new policy
+    python -m src.evaluate --agent              # M6: the multi-document agent on
+                                                # eval/questions_multi.json and
+                                                # app/demo_index_multi
 """
 
 from __future__ import annotations
@@ -71,6 +74,9 @@ V1_QUESTIONS = REPO_ROOT / "notebooks" / "eval" / "eval_questions.json"
 V1_RESULTS = REPO_ROOT / "notebooks" / "eval" / "eval_results.json"
 DEFAULT_QUESTIONS = V2_QUESTIONS
 DEFAULT_INDEX = REPO_ROOT / "app" / "demo_index"
+# M6: the agent's defaults (python -m src.evaluate --agent)
+MULTI_QUESTIONS = REPO_ROOT / "eval" / "questions_multi.json"
+MULTI_INDEX = REPO_ROOT / "app" / "demo_index_multi"
 REPORTS_DIR = REPO_ROOT / "eval" / "reports"
 # Per-model lists of items the committed report shows failing (PLAN.md D21):
 # eval/known_failures/<model>.txt. The smoke gates excuse those wrongful
@@ -145,11 +151,12 @@ def index_label_for(index) -> str:
     return _relative_label(Path(index).resolve(), REPO_ROOT)
 
 
-def _cache_key(q: dict, index_label: str) -> str:
-    raw = "|".join([
-        q["id"], q["question"], index_label, rp.GEN_MODEL, rp.EMBED_MODEL,
-        str(rp.DISTANCE_THRESHOLD), str(rp.K_DEFAULT),
-    ])
+def _cache_key(q: dict, index_label: str, mode: str = "pipeline") -> str:
+    parts = [q["id"], q["question"], index_label, rp.GEN_MODEL, rp.EMBED_MODEL,
+             str(rp.DISTANCE_THRESHOLD), str(rp.K_DEFAULT)]
+    if mode != "pipeline":  # pipeline keys are unchanged, so old caches stay valid
+        parts.append(mode)
+    raw = "|".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -219,9 +226,15 @@ def _record_from_result(q: dict, res: dict, index_label: str, now: float,
     no chunk text (so a private policy's cache holds only answers and ids)."""
     retrieved = res.get("retrieved") or []
     candidates = res.get("candidates")
-    return {
+    rec = {
         "id": q["id"], "question": q["question"],
         "answer": res["answer"], "pages": res.get("pages") or [],
+        # (document, page) of the cited passages (M6; "policy" before M6)
+        "sources": list(res.get("sources") or []),
+        "retrieved_sources": [
+            {"doc_id": d, "page": pg} for d, pg in sorted({
+                (rp.doc_id_of(r.get("metadata")), r.get("metadata", {}).get("page"))
+                for r in retrieved if r.get("metadata", {}).get("page") is not None})],
         "cited_ids": list(res.get("cited_ids") or []),
         "retrieved_ids": [r.get("id") for r in retrieved if r.get("id") is not None],
         "retrieved_pages": sorted({
@@ -231,7 +244,8 @@ def _record_from_result(q: dict, res: dict, index_label: str, now: float,
         "n_retrieved": len(retrieved),
         # every top-k chunk BEFORE the threshold: id, page, distance (no text)
         "candidates": None if candidates is None else [
-            {"id": c.get("id"), "page": c.get("page"), "distance": c.get("distance")}
+            {"id": c.get("id"), "page": c.get("page"), "distance": c.get("distance"),
+             **({"doc_id": c["doc_id"]} if c.get("doc_id") else {})}
             for c in candidates
         ],
         # closest chunk BEFORE thresholding (calibration signal)
@@ -250,6 +264,10 @@ def _record_from_result(q: dict, res: dict, index_label: str, now: float,
         "model_resolved": res.get("model_resolved"),
         "evaluated_at": now,
     }
+    if res.get("steps") is not None:  # the agent's searches (M6)
+        rec["steps"] = res["steps"]
+        rec["stop"] = res.get("stop")
+    return rec
 
 
 def _generation_calls(res: dict) -> int:
@@ -309,6 +327,8 @@ def run_eval(
     clock: Callable[[], float] = time.time,
     chunk_texts: dict[str, str] | None = None,
     max_calls: int | None = None,
+    mode: str = "pipeline",
+    pipeline_fp: str | None = None,
 ) -> tuple[list[dict], dict]:
     """Run every question through answer_fn and return (records, summary).
 
@@ -326,6 +346,10 @@ def run_eval(
     one over). When the cap is reached or Gemini reports its daily quota is
     used up, uncached questions are skipped (cached ones are still scored) and
     EvalIncomplete is raised at the end instead of returning a summary.
+
+    mode "agent" (M6): answers are cached under their own keys and the
+    agent's fingerprint (pass pipeline_fp=agent.agent_fingerprint()); the
+    reuse of answers across thresholds applies to the pipeline only.
     """
     cache = {} if cache is None else cache
     idk = qset.get("idk_answer", rp.IDK_ANSWER)
@@ -333,13 +357,13 @@ def run_eval(
     records: list[dict] = []
     items = es.items_of(qset)
     calls = new = reused = 0
-    pipeline_fp = rp.pipeline_fingerprint()
+    pipeline_fp = pipeline_fp or rp.pipeline_fingerprint()
     stop_reason: str | None = None
     retry_after_s: float | None = None
     skipped: list[str] = []
 
     for q in items:
-        key = _cache_key(q, index_label)
+        key = _cache_key(q, index_label, mode)
         if (key in cache and _is_fresh(cache[key], max_age_s, clock())
                 and cache[key].get("pipeline") in (None, pipeline_fp)):
             rec = cache[key]
@@ -349,7 +373,8 @@ def run_eval(
                 rec["pipeline"] = pipeline_fp
                 if save_cache:
                     save_cache(cache)
-        elif (donor := find_reusable(q, cache, index_label, pipeline_fp)) is not None:
+        elif mode == "pipeline" and (donor := find_reusable(q, cache, index_label,
+                                                              pipeline_fp)) is not None:
             # Same question, same passages at this setting: the model's answer
             # would be the same, so reuse it instead of asking again (D6).
             rec = {**donor[1], "reused_from": donor[0], "generation_calls": 0,
@@ -629,13 +654,18 @@ def _git_commit() -> str | None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = ap.add_mutually_exclusive_group()
-    src.add_argument("--index", default=str(DEFAULT_INDEX),
-                     help="Chroma persist dir to evaluate (default: app/demo_index)")
+    src.add_argument("--index", default=None,
+                     help="Chroma persist dir to evaluate (default: app/demo_index; "
+                          "app/demo_index_multi with --agent)")
     src.add_argument("--pdf", default=None,
                      help="evaluate a policy PDF instead: builds an in-memory index "
                           "(costs one embedding pass) - use with your own --questions")
-    ap.add_argument("--questions", default=str(DEFAULT_QUESTIONS),
-                    help="eval set, v2 or v1 format (default: eval/questions_v2.json)")
+    ap.add_argument("--questions", default=None,
+                    help="eval set, v2 or v1 format (default: eval/questions_v2.json; "
+                         "eval/questions_multi.json with --agent)")
+    ap.add_argument("--agent", action="store_true",
+                    help="answer with the multi-document agent (src/agent.py, PLAN.md M6) "
+                         "instead of the pipeline; up to 4 generation calls per question")
     ap.add_argument("--results", default=None,
                     help="answer cache (default: <questions>_results.json next to the set; "
                          "notebooks/eval/eval_results.json for v1)")
@@ -661,6 +691,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-failures", type=int, default=1,
                     help="with --gates: failed items allowed (default 1)")
     args = ap.parse_args(argv)
+    if args.agent and args.pdf:
+        print("error: --agent runs on a multi-document index, not --pdf.", file=sys.stderr)
+        return 2
+    if args.index is None:
+        args.index = str(MULTI_INDEX if args.agent else DEFAULT_INDEX)
+    if args.questions is None:
+        args.questions = str(MULTI_QUESTIONS if args.agent else DEFAULT_QUESTIONS)
+    mode = "agent" if args.agent else "pipeline"
+    if args.agent:
+        from src import agent as ag
+        fingerprint = ag.agent_fingerprint()
+    else:
+        fingerprint = rp.pipeline_fingerprint()
 
     questions_path = Path(args.questions)
     qset = es.load_eval_set(questions_path)
@@ -702,7 +745,8 @@ def main(argv: list[str] | None = None) -> int:
         collection = rp.load_persistent_collection(persist_dir=args.index)
         index_label = index_label_for(args.index)
     n_chunks = collection.count()
-    print(f"Index: {index_label} ({n_chunks} chunks)")
+    print(f"Index: {index_label} ({n_chunks} chunks)"
+          + (f"; agent {fingerprint}, up to {ag.MAX_SEARCHES} searches" if args.agent else ""))
     print(f"Eval set: {questions_path} ({es.set_version(qset)}, "
           f"{len(es.items_of(qset))} items{', subset ' + subset_label if subset_label else ''})")
     # Chunk text, for checking cited passages against evidence phrases. Held in
@@ -721,7 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         records, summary = run_eval(
             qset,
-            answer_fn=lambda q: rp.answer_question_detailed(collection, q),
+            answer_fn=((lambda q: ag.answer_with_agent(collection, q)) if args.agent
+                       else (lambda q: rp.answer_question_detailed(collection, q))),
             index_label=index_label,
             cache=cache,
             save_cache=_save,
@@ -729,6 +774,8 @@ def main(argv: list[str] | None = None) -> int:
             max_age_days=max_age_days,
             chunk_texts=chunk_texts,
             max_calls=args.max_calls,
+            mode=mode,
+            pipeline_fp=fingerprint,
         )
     except EvalIncomplete as stop:
         print()
@@ -743,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
     add_judge_results(summary, records, qset, questions_path)
     print()
     print(format_summary(summary, index_label))
-    known = known_failures_for(rp.GEN_MODEL) if args.gates else set()
+    known = known_failures_for(rp.GEN_MODEL) if args.gates and not args.agent else set()
     if known:
         print(f"\nKnown failures of {rp.GEN_MODEL} (excused by the gates, PLAN.md D21): "
               + ", ".join(sorted(known)))
@@ -755,7 +802,7 @@ def main(argv: list[str] | None = None) -> int:
         f"### Evaluation: {es.set_version(qset)}"
         + (f" ({subset_label}, {len(records)} items)" if subset_label else ""),
         "",
-        f"Model `{rp.GEN_MODEL}`, pipeline `{rp.pipeline_fingerprint()}`. "
+        f"Model `{rp.GEN_MODEL}`, {mode} `{fingerprint}`. "
         f"Passed **{o['n_pass']}/{o['n']}**; abstention precision/recall "
         f"{er.pct(a['precision'])}/{er.pct(a['recall'])}; evidence hit "
         f"{er.pct(o['evidence_hit'])}.",
@@ -771,7 +818,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.pdf:
             report_path = results_path.with_name(results_path.stem + f"_report_{today}.md")
         else:
-            report_path = REPORTS_DIR / f"{version}_{today}{settings_suffix()}.md"
+            report_path = REPORTS_DIR / (f"{version}_{today}{settings_suffix()}"
+                                         + ("_agent" if args.agent else "") + ".md")
         meta = {
             "date": today,
             # relative, forward slashes: no local user paths in committed reports
@@ -791,7 +839,11 @@ def main(argv: list[str] | None = None) -> int:
             "git_commit": _git_commit(),
             "pipeline": rp.pipeline_fingerprint(),
             "prompt": rp.PROMPT_VERSION,
+            "mode": mode,
         }
+        if args.agent:
+            meta["agent"] = fingerprint
+            meta["agent_max_searches"] = ag.MAX_SEARCHES
         md_path, json_path = er.write_report(report_path, summary, records, meta)
         print(f"\nReport: {md_path}\nMetrics: {json_path}")
         tracking.maybe_log_eval(json_path, subset=bool(subset_label), pdf=bool(args.pdf),

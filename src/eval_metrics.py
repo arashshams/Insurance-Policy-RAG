@@ -28,13 +28,21 @@ Metrics (definitions also in the report):
   * Keyword rate: all expected_keywords appear in the answer (kept from v1).
   * Item pass: correct behaviour, and for answer/defer items an evidence hit
     (v1 items have no evidence, so a citation page hit stands in).
+Multi-document sets (PLAN.md M6, eval/questions_multi.json) give each
+expected page and evidence phrase a doc_id. Pages are then compared as
+(document, page) pairs, and the evidence check is stricter: for EVERY
+document the item's evidence comes from, a cited passage must hold one of
+that document's phrases (`evidence_hit`; the documents missing are listed in
+`docs_missing`). An answer that uses only the policy when the amount is in
+the schedule fails.
+
 Whether an answer's content is right is NOT judged here; that is the LLM
 judge's job (M1c).
 """
 
 from __future__ import annotations
 
-from src.eval_set import normalize_text
+from src.eval_set import normalize_text, required_documents, source_label
 
 SHOULD_ANSWER = ("answer", "defer")
 DEFERRAL_PHRASE = "Schedule of Benefits"
@@ -97,6 +105,13 @@ def cited_pages(rec: dict) -> list:
     return list(rec.get("pages") or [])
 
 
+def cited_sources(rec: dict) -> list[str]:
+    """cited_pages() for multi-document records: "doc:page" labels."""
+    if rec.get("abstained") or rec.get("citations_verified") is False:
+        return []
+    return [source_label(s.get("doc_id"), s.get("page")) for s in rec.get("sources") or []]
+
+
 def abstention_layer(rec: dict) -> str | None:
     """How an abstention happened: "threshold" (no chunk passed, no LLM call)
     or "model" (chunks passed but the model said "I don't know")."""
@@ -116,13 +131,23 @@ def score_record(rec: dict, item: dict, chunk_texts: dict[str, str] | None = Non
     behavior = item["behavior"]
     rec["behavior"] = behavior
     rec["category"] = item["category"]
-    expected_pages = item.get("expected_pages")
+    multi = bool(item.get("expected_sources"))
+    if multi:  # compare (document, page) pairs as "doc:page" labels
+        expected_pages = [source_label(s["doc_id"], s["page"]) for s in item["expected_sources"]]
+        answer_pages = [source_label(s.get("doc_id"), s.get("page"))
+                        for s in rec.get("sources") or []]
+        retrieved_pages = [source_label(s.get("doc_id"), s.get("page"))
+                           for s in rec.get("retrieved_sources") or []]
+    else:
+        expected_pages = item.get("expected_pages")
+        answer_pages = rec.get("pages")
+        retrieved_pages = rec.get("retrieved_pages")
     evidence = item.get("evidence") or []
     abstained = bool(rec.get("abstained"))
     answered = not abstained
     should_answer = behavior in SHOULD_ANSWER
 
-    cpages = cited_pages(rec)
+    cpages = cited_sources(rec) if multi else cited_pages(rec)
 
     def _texts(ids) -> list[str]:
         return [chunk_texts[i] for i in ids if i in chunk_texts]
@@ -136,11 +161,11 @@ def score_record(rec: dict, item: dict, chunk_texts: dict[str, str] | None = Non
     # Legacy v1 fields (keep v1 summaries comparable with earlier runs).
     rec["keyword_pass"] = (contains_keywords(rec.get("answer", ""), item.get("expected_keywords"))
                            if should_answer else None)
-    rec["retrieval_page_hit"] = (page_hit(rec.get("retrieved_pages"), expected_pages)
+    rec["retrieval_page_hit"] = (page_hit(retrieved_pages, expected_pages)
                                  if should_answer else None)
     rec["citation_page_hit"] = (
         None if not (should_answer and expected_pages)
-        else (False if abstained else page_hit(rec.get("pages"), expected_pages))
+        else (False if abstained else page_hit(answer_pages, expected_pages))
     )
 
     # Retrieval.
@@ -161,9 +186,14 @@ def score_record(rec: dict, item: dict, chunk_texts: dict[str, str] | None = Non
         found = evidence_found(evidence, _texts(cited))
         rec["evidence_hit"] = any(found)
         rec["evidence_coverage"] = sum(found) / len(found)
+        if multi:  # every needed document must be backed by a cited passage
+            docs_ok = {ev.get("doc_id") for ev, f in zip(evidence, found) if f}
+            rec["docs_missing"] = [d for d in required_documents(item) if d not in docs_ok]
+            rec["evidence_hit"] = not rec["docs_missing"]
     else:
         rec["evidence_hit"] = None
         rec["evidence_coverage"] = None
+        rec.pop("docs_missing", None)
 
     # Behaviour.
     if behavior == "abstain":
@@ -205,6 +235,8 @@ def failure_reasons(rec: dict) -> list[str]:
         reasons.append("no mention of the Schedule of Benefits")
     if rec.get("citations_verified") is False:
         reasons.append("cited no passage")
+    elif rec.get("docs_missing"):
+        reasons.append("no cited passage with the evidence from: " + ", ".join(rec["docs_missing"]))
     elif rec.get("evidence_hit") is False:
         reasons.append("cited passages lack the evidence")
     elif rec.get("evidence_hit") is None and rec.get("cited_page_hit") is False:

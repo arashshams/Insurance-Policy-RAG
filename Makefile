@@ -9,7 +9,7 @@
 PYTHON ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help setup test lint eval eval-v1 smoke judge judge-sheet judge-validate build-multi-index sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
+.PHONY: help setup test lint eval eval-v1 eval-agent smoke judge judge-sheet judge-validate build-multi-index sweep mlflow-ui mlflow-backfill model-check eval-set run-app run-api docker-build docker-run deploy restore-index clean
 
 help: ## Show targets and the command each one runs
 	@echo "Targets (plain command in brackets):"
@@ -17,6 +17,7 @@ help: ## Show targets and the command each one runs
 	@echo "  test           offline tests, no API key needed    [python -m pytest -q tests/]"
 	@echo "  lint           lint the code                       [python -m ruff check .]"
 	@echo "  eval           eval set v2 + report (GEMINI_API_KEY) [python -m src.evaluate]"
+	@echo "  eval-agent     multi-document set with the agent (M6) [python -m src.evaluate --agent]"
 	@echo "  eval-v1        the older v1 eval set (GEMINI_API_KEY) [python -m src.evaluate --questions notebooks/eval/eval_questions.json]"
 	@echo "  smoke          CI smoke eval + gates (GEMINI_API_KEY) [python -m src.evaluate --subset eval/smoke_v2.txt --gates]"
 	@echo "  model-check    pinned models still available? newer? [python -m src.model_check]"
@@ -49,6 +50,11 @@ lint:
 # Extra flags pass through, e.g.: make eval ARGS="--no-cache"
 eval:
 	$(PYTHON) -m src.evaluate $(ARGS)
+
+# M6: the multi-document agent on eval/questions_multi.json and
+# app/demo_index_multi (up to 4 generation calls per question; resumable).
+eval-agent:
+	$(PYTHON) -m src.evaluate --agent $(ARGS)
 
 eval-v1:
 	$(PYTHON) -m src.evaluate --questions notebooks/eval/eval_questions.json $(ARGS)
@@ -92,9 +98,10 @@ mlflow-ui:
 mlflow-backfill:
 	$(PYTHON) -m src.tracking $(ARGS)
 
-# Validate eval/questions_v2.json and regenerate eval/questions_v2_review.md.
+# Validate the eval sets and regenerate their review tables.
 eval-set:
 	$(PYTHON) -m src.eval_set
+	$(PYTHON) -m src.eval_set eval/questions_multi.json
 
 run-app:
 	$(PYTHON) -m streamlit run app/streamlit_app.py

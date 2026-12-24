@@ -98,6 +98,19 @@ SEARCH_TOOL = {
 }
 
 
+def agent_fingerprint() -> str:
+    """Short hash of everything that shapes an agent answer besides the
+    question, index, models, threshold and k: the pipeline's settings, the
+    agent's system message, tool and step limit. The evaluation caches agent
+    answers under it (PLAN.md M6), like pipeline_fingerprint for the pipeline."""
+    import hashlib
+
+    parts = {"pipeline": rp.pipeline_fingerprint(), "system": AGENT_SYSTEM_TEMPLATE,
+             "documents": DOCUMENT_DESCRIPTIONS, "tool": SEARCH_TOOL,
+             "max_searches": MAX_SEARCHES, "first_search": "question, all documents"}
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
 def system_message(documents: list[str], max_searches: int = MAX_SEARCHES) -> str:
     lines = [f"- {d}: {DOCUMENT_DESCRIPTIONS.get(d, 'no description')}" for d in documents]
     return AGENT_SYSTEM_TEMPLATE.format(documents="\n".join(lines),
