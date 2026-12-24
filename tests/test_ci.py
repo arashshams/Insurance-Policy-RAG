@@ -227,17 +227,30 @@ def test_workflows_use_node24_cache_actions():
         assert "actions/cache/restore@v4" not in text and "actions/cache/save@v4" not in text, path.name
 
 
-def test_full_eval_is_manual_only_and_uploads_the_caches():
-    # The temporary nightly schedules (2026-11-17 to 22, 2026-12-01 to 06,
-    # 2026-12-11 to 15) are gone.
+def test_full_eval_uploads_the_caches_and_schedules_only_the_agent_run():
+    # TEMPORARY (PLAN.md M6 step 5): the nightly schedule runs the multi-document
+    # agent with the judge on; manual runs keep their inputs. When the schedule
+    # is removed, go back to a manual-only test (see git history).
     yaml = pytest.importorskip("yaml")
     wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "full-eval.yml")
                         .read_text(encoding="utf-8"))
-    assert set(wf[True]) == {"workflow_dispatch"}
-    assert "schedule" not in wf["jobs"]["eval"]["env"]["PROMPT_OVERRIDE"]
+    assert set(wf[True]) == {"workflow_dispatch", "schedule"}
+    assert wf[True]["workflow_dispatch"]["inputs"]["agent"]["default"] is False
+    env = wf["jobs"]["eval"]["env"]
+    assert "github.event_name == 'schedule'" in env["AGENT_MODE"]
+    assert "github.event_name == 'schedule'" in env["RUN_JUDGE"]
+    assert env["THRESHOLD_OVERRIDE"] == "${{ inputs.threshold }}"  # shipped settings
+    assert env["PROMPT_OVERRIDE"] == "${{ inputs.prompt }}"
     steps = wf["jobs"]["eval"]["steps"]
+    for name in ("Answer questions", "Judge answers",
+                 "Report (no API calls; only once every question has an answer)"):
+        run = next(s for s in steps if s.get("name") == name)["run"]
+        assert '[ "$AGENT_MODE" = "true" ] && mode="--agent"' in run and "$mode" in run, name
+    for s in steps:
+        if "path" in s.get("with", {}) and "questions_v2_results.json" in s["with"]["path"]:
+            assert "questions_multi_results.json" in s["with"]["path"]
+            assert "questions_multi_judge.json" in s["with"]["path"]
     data = next(s for s in steps if s.get("with", {}).get("name") == "eval-data")
-    assert "questions_v2_results.json" in data["with"]["path"]
     assert "questions_v2_judge.json" in data["with"]["path"]
     judge = next(s for s in steps if s.get("name") == "Judge answers")
     assert judge["if"] == "env.RUN_JUDGE == 'true'"

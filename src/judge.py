@@ -664,8 +664,12 @@ def main(argv: list[str] | None = None) -> int:
     from src import evaluate as ev
 
     ap = argparse.ArgumentParser(description="LLM judge for cached evaluation answers.")
-    ap.add_argument("--questions", default=str(ev.DEFAULT_QUESTIONS))
-    ap.add_argument("--index", default=str(ev.DEFAULT_INDEX))
+    ap.add_argument("--questions", default=None,
+                    help="eval set (default: as make eval; the multi set with --agent)")
+    ap.add_argument("--index", default=None,
+                    help="index (default: as make eval; app/demo_index_multi with --agent)")
+    ap.add_argument("--agent", action="store_true",
+                    help="judge the multi-document agent's cached answers (PLAN.md M6)")
     ap.add_argument("--results", default=None, help="answer cache (default: as make eval)")
     ap.add_argument("--max-calls", type=int, default=None,
                     help="stop after this many judge calls; run again later to continue")
@@ -682,6 +686,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompts", default=",".join(VALIDATE_PROMPTS),
                     help="with --validate: judge prompt versions to compare")
     args = ap.parse_args(argv)
+    if args.questions is None:
+        args.questions = str(ev.MULTI_QUESTIONS if args.agent else ev.DEFAULT_QUESTIONS)
+    if args.index is None:
+        args.index = str(ev.MULTI_INDEX if args.agent else ev.DEFAULT_INDEX)
+    if args.agent:
+        from src import agent as ag
+        mode, fingerprint = "agent", ag.agent_fingerprint()
+    else:
+        mode, fingerprint = "pipeline", None
     if not args.sheet and JUDGE_MODEL == rp.GEN_MODEL:
         # D4: a model grading its own answers inflates the scores.
         print(f"error: the judge model '{JUDGE_MODEL}' is also the generator. Set "
@@ -703,7 +716,8 @@ def main(argv: list[str] | None = None) -> int:
     results_path = Path(args.results) if args.results else ev.results_path_for(questions_path)
     answers = load_json(results_path)
     records, total = ev.cached_records(qset, index_label, answers, chunk_texts,
-                                       max_age_days=ev.default_max_age_days())
+                                       max_age_days=ev.default_max_age_days(),
+                                       mode=mode, pipeline_fp=fingerprint)
     print(f"Answers cached: {len(records)}/{total} (from {results_path.name}).")
     prompt = load_prompt()
 

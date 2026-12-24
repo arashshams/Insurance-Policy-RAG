@@ -148,3 +148,9 @@ def test_run_eval_in_agent_mode_scores_by_document(multi):
     ev.run_eval(qset, fake_agent, "app/demo_index_multi", cache=cache, sleep_between=0,
                 log=lambda _: None, chunk_texts=CHUNKS, mode="agent", pipeline_fp="agentfp")
     assert len(calls) == 2
+    # what the judge reads: agent answers are found only in agent mode
+    recs, total = ev.cached_records(qset, "app/demo_index_multi", cache, CHUNKS,
+                                    mode="agent", pipeline_fp="agentfp")
+    assert {r["id"] for r in recs} == {"both_01", "oos_01"} and total == 2
+    recs, _ = ev.cached_records(qset, "app/demo_index_multi", cache, CHUNKS)
+    assert recs == []

@@ -668,7 +668,12 @@ answers cached under their own keys (pipeline keys unchanged) and
 `steps`; reports get an `_agent` suffix. The set avoids the one
 disagreement between the documents (travel overall maximum: $5 million
 per incident in the policy vs $1,000,000 per trip in the fictional
-schedule; fix the schedule if it ever matters); (5) nightly evaluation; (6) compare, decide, ship.
+schedule; fix the schedule if it ever matters); (5) nightly evaluation (branch `m6-nightly-agent`): full-eval `agent`
+input (`--agent` for answering, judging and the report; multi caches
+saved and uploaded), `python -m src.judge --agent`, and a TEMPORARY
+nightly schedule (agent on, judge on, 20/20 calls; remove in the step 6
+PR, restoring the manual-only workflow test). The 65-question regression
+through the agent (~100 calls) is decided after these results; (6) compare, decide, ship.
 
 
 - Multi-document support in the shared pipeline (document id in metadata,
@@ -1055,3 +1060,7 @@ sections. 2–3 resume bullets, describing only what was built.
   multi-document set + review table, document-aware validation and
   scoring, `--agent` in the harness, `make eval-agent`; 7 offline tests
   (233 pass). Next: owner reviews the questions; step 5 runs them.
+- **2026-12-24 — M6 step 4 merged (PR #60; owner reviewed the 22
+  questions); step 5 built.** Branch `m6-nightly-agent`: full-eval agent
+  mode + temporary nightly schedule, judge `--agent`; tests updated
+  (233 pass). After merging, the runs need nothing from the owner.
