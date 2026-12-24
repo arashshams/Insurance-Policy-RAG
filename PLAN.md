@@ -641,7 +641,22 @@ requirements-dev); `make build-multi-index` (`src/multi_index.py`) copies
 the policy's 38 chunks with their stored embeddings from `app/demo_index/`
 (no calls, unchanged) and embeds only the schedule (doc_id `schedule`,
 chunk ids `sched_N`) into `app/demo_index_multi/` (not in the Docker image
-yet). The owner builds and commits that index (needs the key); (3) agent with tools; (4) multi-document
+yet). The owner builds and commits that index (needs the key); (3) agent with tools (branch `m6-agent`; owner chose a plain tool-calling
+loop over LangGraph, 2026-12-22: no new dependency, same client, retries
+and quota handling): `src/agent.py` gives the model one tool,
+`search(document, query)` (same threshold), documents described in its
+system message (prompt v2's safety rules included). Owner's first real
+try (2026-12-22): tool calling worked, but the model searched single
+words and found nothing (one-word searches sit at 0.42-0.50 from every
+passage; full questions at 0.28-0.37, schedule included). Fix: an
+automatic first search with the question itself in all documents (no
+generation call; never less than the pipeline retrieves) and an
+instruction to write searches as full questions; at most 3 searches +
+1 answer (`INSURANCE_RAG_AGENT_MAX_SEARCHES`); grounding: nothing
+retrieved -> exactly "I don't know" (no extra call when the limit is hit
+with nothing found), only retrieved ids count as citations; returns the
+pipeline's fields plus `steps` and `stop`; Gemini tool turns are sent back
+with `model_dump` (keeps thought signatures); (4) multi-document
 eval questions; (5) nightly evaluation; (6) compare, decide, ship.
 
 
@@ -1013,3 +1028,12 @@ sections. 2–3 resume bullets, describing only what was built.
   README notes; 5 offline tests (214 pass, 1 skipped until the index is
   committed). The two-document index is built by the owner (a few
   embedding calls) and committed on the same branch.
+- **2026-12-22 — M6 step 2 merged (PR #58; index committed, all checks
+  green); step 3 built.** Owner chose the plain tool-calling loop. Branch
+  `m6-agent`: `src/agent.py` (search tool, step limit, grounding, steps
+  trace), `python -m src.agent "question"` to try it, `extract_citations`
+  strips any document's citation ids (`known_prefixes`); after the
+  owner's first try, an automatic first search with the question and
+  full-question searches; 11 offline tests with a scripted fake model
+  (226 pass). Next: owner tries 2-3 questions
+  (2-4 generation calls each); then step 4 (multi-document eval questions).
