@@ -32,6 +32,18 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SET = REPO_ROOT / "eval" / "questions_v2.json"
 
 BEHAVIORS_NEEDING_GROUND_TRUTH = ("answer", "defer")
+DEFAULT_DOC_ID = "policy"  # rag_pipeline.DEFAULT_DOC_ID (not imported: no API deps here)
+
+
+def is_multi_document(data: dict) -> bool:
+    """Multi-document sets (PLAN.md M6, eval/questions_multi.json) list their
+    documents and give each expected page and evidence phrase a doc_id."""
+    return bool(data.get("documents"))
+
+
+def source_label(doc_id, page) -> str:
+    """"schedule:1" — one string per (document, page), for page-hit metrics."""
+    return f"{doc_id or DEFAULT_DOC_ID}:{page}"
 
 
 # --- loading / validation ----------------------------------------------------
@@ -121,7 +133,9 @@ def validate_eval_set(data: dict) -> list[str]:
             problems.append(f"{qid}: unknown behavior {behavior!r}")
             continue
 
-        if behavior in BEHAVIORS_NEEDING_GROUND_TRUTH:
+        if behavior in BEHAVIORS_NEEDING_GROUND_TRUTH and is_multi_document(data):
+            problems += _validate_sources(item, qid, data["documents"])
+        elif behavior in BEHAVIORS_NEEDING_GROUND_TRUTH:
             pages = item.get("expected_pages") or []
             if not pages or not all(isinstance(p, int) and p > 0 for p in pages):
                 problems.append(f"{qid}: needs expected_pages (positive ints)")
@@ -136,10 +150,43 @@ def validate_eval_set(data: dict) -> list[str]:
                 if not (ev.get("text") or "").strip():
                     problems.append(f"{qid}: empty evidence text")
         else:  # abstain: nothing in the policy should support an answer
-            for key in ("expected_pages", "reference_answer", "evidence", "expected_keywords"):
+            for key in ("expected_pages", "expected_sources", "reference_answer", "evidence",
+                        "expected_keywords"):
                 if item.get(key):
                     problems.append(f"{qid}: abstain items must not have '{key}'")
     return problems
+
+
+def _validate_sources(item: dict, qid: str, documents: dict) -> list[str]:
+    """answer/defer items of a multi-document set: expected_sources and
+    evidence carry a doc_id; every evidence phrase is on an expected source."""
+    problems = []
+    sources = item.get("expected_sources") or []
+    if item.get("expected_pages"):
+        problems.append(f"{qid}: use expected_sources, not expected_pages, in a "
+                        "multi-document set")
+    ok = {(s.get("doc_id"), s.get("page")) for s in sources
+          if s.get("doc_id") in documents and isinstance(s.get("page"), int) and s["page"] > 0}
+    if not sources or len(ok) != len(sources):
+        problems.append(f"{qid}: needs expected_sources ({{doc_id, page}} with a known "
+                        "document and a positive page)")
+    if not (item.get("reference_answer") or "").strip():
+        problems.append(f"{qid}: needs a reference_answer")
+    evidence = item.get("evidence") or []
+    if not evidence:
+        problems.append(f"{qid}: needs at least one evidence phrase")
+    for ev in evidence:
+        if (ev.get("doc_id"), ev.get("page")) not in ok:
+            problems.append(f"{qid}: evidence {ev.get('doc_id')}:{ev.get('page')} is not one "
+                            "of expected_sources")
+        if not (ev.get("text") or "").strip():
+            problems.append(f"{qid}: empty evidence text")
+    return problems
+
+
+def required_documents(item: dict) -> list[str]:
+    """Documents an answer must cite: those its evidence phrases come from."""
+    return sorted({ev.get("doc_id") or DEFAULT_DOC_ID for ev in item.get("evidence") or []})
 
 
 # --- evidence check against an index -------------------------------------------
@@ -176,10 +223,12 @@ def check_evidence(data: dict, page_texts: dict[int, str]) -> list[str]:
 
 
 def chunks_from_collection(collection) -> list[dict]:
-    """Every chunk of a Chroma collection as {"id", "page", "text"}."""
+    """Every chunk of a Chroma collection as {"id", "page", "doc_id", "text"}
+    (doc_id "policy" for an index built before M6)."""
     got = collection.get(include=["documents", "metadatas"])
     return [
-        {"id": _id, "page": (meta or {}).get("page"), "text": doc or ""}
+        {"id": _id, "page": (meta or {}).get("page"),
+         "doc_id": (meta or {}).get("doc_id") or DEFAULT_DOC_ID, "text": doc or ""}
         for _id, doc, meta in zip(got["ids"], got["documents"], got["metadatas"])
     ]
 
@@ -191,16 +240,19 @@ def check_evidence_in_chunks(data: dict, chunks: list[dict]) -> list[str]:
     the chunks an answer cited. A phrase split across two chunks could never be
     found that way, so it would count every correct citation as a miss. Fix by
     shortening the phrase to the part inside one chunk."""
-    by_page: dict[int, list[str]] = defaultdict(list)
+    by_page: dict[tuple[str, int], list[str]] = defaultdict(list)
     for c in chunks:
         if c.get("page") is not None:
-            by_page[int(c["page"])].append(normalize_text(c["text"]))
+            doc = c.get("doc_id") or DEFAULT_DOC_ID
+            by_page[(doc, int(c["page"]))].append(normalize_text(c["text"]))
     problems = []
     for item in data["items"]:
         for ev in item.get("evidence") or []:
             phrase = normalize_text(ev["text"])
-            if not any(phrase in t for t in by_page.get(ev["page"], [])):
-                problems.append(f"{item['id']}: evidence on page {ev['page']} is not inside "
+            doc = ev.get("doc_id") or DEFAULT_DOC_ID
+            if not any(phrase in t for t in by_page.get((doc, ev["page"]), [])):
+                where = f"{doc} page {ev['page']}" if ev.get("doc_id") else f"page {ev['page']}"
+                problems.append(f"{item['id']}: evidence on {where} is not inside "
                                 f"a single chunk: {ev['text'][:60]!r}")
     return problems
 
@@ -225,8 +277,10 @@ def render_review_markdown(data: dict, set_name: str) -> str:
         f"Generated from `eval/{set_name}` by `python -m src.eval_set`. "
         "Do not edit by hand; edit the JSON and regenerate.",
         "",
-        f"Source document: {data.get('source_document', 'n/a')}. "
-        f"{len(items)} questions: "
+        (f"Documents: {', '.join(f'{d} ({desc})' for d, desc in data['documents'].items())}. "
+         if is_multi_document(data) else
+         f"Source document: {data.get('source_document', 'n/a')}. ")
+        + f"{len(items)} questions: "
         + ", ".join(f"{n} {b}" for b, n in sorted(behs.items())) + ".",
         "",
         "## Behaviours",
@@ -245,9 +299,12 @@ def render_review_markdown(data: dict, set_name: str) -> str:
                 "|---|---|---|---|---|---|---|"]
         for i in rows:
             qid = i["id"] + (f" (v1 {i['v1_id']})" if i.get("v1_id") else "")
-            pages = ", ".join(str(p) for p in i.get("expected_pages") or []) or "—"
-            evidence = "<br>".join(f"p.{e['page']}: “{_cell(e['text'])}”"
-                                   for e in i.get("evidence") or []) or "—"
+            pages = (", ".join(f"{s['doc_id']} p.{s['page']}" for s in i["expected_sources"])
+                     if i.get("expected_sources")
+                     else ", ".join(str(p) for p in i.get("expected_pages") or [])) or "—"
+            evidence = "<br>".join(
+                (f"{e['doc_id']} " if e.get("doc_id") else "") + f"p.{e['page']}: “{_cell(e['text'])}”"
+                for e in i.get("evidence") or []) or "—"
             ref = i.get("reference_answer") or ('"' + data["idk_answer"] + '"')
             out.append(f"| {qid} | {_cell(i['question'])} | {i['behavior']} | {pages} | "
                        f"{_cell(ref)} | {evidence} | {_cell(i.get('notes'))} |")
