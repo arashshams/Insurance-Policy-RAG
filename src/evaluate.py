@@ -421,7 +421,9 @@ def run_eval(
 
 def cached_records(qset: dict, index_label: str, cache: dict,
                    chunk_texts: dict[str, str] | None = None,
-                   max_age_days: float | None = DEFAULT_MAX_AGE_DAYS) -> tuple[list[dict], int]:
+                   max_age_days: float | None = DEFAULT_MAX_AGE_DAYS,
+                   mode: str = "pipeline",
+                   pipeline_fp: str | None = None) -> tuple[list[dict], int]:
     """The scored records of every question that already has a (fresh) cached
     answer, without any API call; returns (records, number of questions)."""
     def _no_calls(_question):
@@ -430,7 +432,8 @@ def cached_records(qset: dict, index_label: str, cache: dict,
     try:
         records, _ = run_eval(qset, _no_calls, index_label, cache=cache, sleep_between=0,
                               log=lambda _: None, max_age_days=max_age_days,
-                              chunk_texts=chunk_texts, max_calls=0)
+                              chunk_texts=chunk_texts, max_calls=0, mode=mode,
+                              pipeline_fp=pipeline_fp)
     except EvalIncomplete as stop:
         records = stop.records
     return records, len(es.items_of(qset))

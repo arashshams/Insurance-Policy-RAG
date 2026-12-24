@@ -9,7 +9,15 @@ name: full-eval
 # (Temporary nightly schedules finished the first gemini-3.6-flash run,
 # 2026-11-17 to 22, the threshold 0.38 run, 2026-12-01 to 06, and the prompt
 # v2 run, 2026-12-11 to 15.)
+#
+# TEMPORARY nightly schedule (PLAN.md M6 step 5, 2026-12-24): the
+# multi-document agent on eval/questions_multi.json (agent on, judge on,
+# 20 calls each) at quiet hours. Agent answers are cached under their own
+# keys; a run with nothing left makes no calls. Remove in the M6 step 6 PR.
 on:
+  schedule:
+    - cron: "17 9 * * *"   # ~1:17 am Pacific (PST)
+    - cron: "17 12 * * *"  # ~4:17 am Pacific (PST)
   workflow_dispatch:
     inputs:
       max_calls:
@@ -37,6 +45,10 @@ on:
       prompt:
         description: "Prompt version (v2 = shipped, v1 = previous); empty = shipped"
         default: ""
+      agent:
+        description: "Multi-document agent on eval/questions_multi.json (PLAN.md M6; up to 4 calls per question)"
+        type: boolean
+        default: false
 
 concurrency:
   group: full-eval
@@ -51,11 +63,13 @@ jobs:
     timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      MAX_CALLS: ${{ inputs.max_calls }}
-      JUDGE_MAX_CALLS: ${{ inputs.judge_max_calls }}
+      # Scheduled runs have no inputs: they use these defaults (M6 agent run).
+      MAX_CALLS: ${{ inputs.max_calls || '20' }}
+      JUDGE_MAX_CALLS: ${{ inputs.judge_max_calls || '20' }}
       GEN_MODEL_OVERRIDE: ${{ inputs.gen_model }}
       JUDGE_MODEL_OVERRIDE: ${{ inputs.judge_model }}
-      RUN_JUDGE: ${{ inputs.judge }}
+      RUN_JUDGE: ${{ github.event_name == 'schedule' || inputs.judge }}
+      AGENT_MODE: ${{ github.event_name == 'schedule' || inputs.agent }}
       THRESHOLD_OVERRIDE: ${{ inputs.threshold }}
       K_OVERRIDE: ${{ inputs.k }}
       PROMPT_OVERRIDE: ${{ inputs.prompt }}
@@ -104,7 +118,8 @@ jobs:
           import os, sys
           from src import judge as jd, rag_pipeline as rp
           line = (f"Generator: `{rp.GEN_MODEL}`; judge: `{jd.JUDGE_MODEL}`; "
-                  f"threshold {rp.DISTANCE_THRESHOLD}, k {rp.K_DEFAULT}, prompt {rp.PROMPT_VERSION}")
+                  f"threshold {rp.DISTANCE_THRESHOLD}, k {rp.K_DEFAULT}, prompt {rp.PROMPT_VERSION}"
+                  + ("; mode: multi-document agent" if os.environ.get("AGENT_MODE") == "true" else ""))
           print(line)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
               fh.write(line + "\n\n")
@@ -119,23 +134,28 @@ jobs:
           path: |
             eval/questions_v2_results.json
             eval/questions_v2_judge.json
+            eval/questions_multi_results.json
+            eval/questions_multi_judge.json
           key: eval-cache-${{ github.run_id }}
           restore-keys: eval-cache-
       - name: Answer questions
         run: |
           set +e
-          python -m src.evaluate --max-calls "$MAX_CALLS" --sleep 6 --no-report
+          mode=""; [ "$AGENT_MODE" = "true" ] && mode="--agent"
+          python -m src.evaluate $mode --max-calls "$MAX_CALLS" --sleep 6 --no-report
           code=$?; [ "$code" -eq 0 ] || [ "$code" -eq 3 ] || exit "$code"
       - name: Judge answers
         if: env.RUN_JUDGE == 'true'
         run: |
           set +e
-          python -m src.judge --max-calls "$JUDGE_MAX_CALLS" --sleep 6
+          mode=""; [ "$AGENT_MODE" = "true" ] && mode="--agent"
+          python -m src.judge $mode --max-calls "$JUDGE_MAX_CALLS" --sleep 6
           code=$?; [ "$code" -eq 0 ] || [ "$code" -eq 3 ] || exit "$code"
       - name: Report (no API calls; only once every question has an answer)
         run: |
           set +e
-          python -m src.evaluate --max-calls 0
+          mode=""; [ "$AGENT_MODE" = "true" ] && mode="--agent"
+          python -m src.evaluate $mode --max-calls 0
           code=$?; [ "$code" -eq 0 ] || [ "$code" -eq 3 ] || exit "$code"
       - name: Save caches
         if: always()
@@ -144,6 +164,8 @@ jobs:
           path: |
             eval/questions_v2_results.json
             eval/questions_v2_judge.json
+            eval/questions_multi_results.json
+            eval/questions_multi_judge.json
           key: eval-cache-${{ github.run_id }}
       - uses: actions/upload-artifact@v6
         if: always()
@@ -158,4 +180,6 @@ jobs:
           path: |
             eval/questions_v2_results.json
             eval/questions_v2_judge.json
+            eval/questions_multi_results.json
+            eval/questions_multi_judge.json
           if-no-files-found: ignore
