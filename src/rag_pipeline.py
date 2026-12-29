@@ -618,7 +618,8 @@ def _add_chunks(collection, chunks: list[dict]) -> None:
 
 
 def add_document(collection, source, doc_id: str, id_prefix: str,
-                 source_name: str | None = None, max_pages=None, max_chunks=None):
+                 source_name: str | None = None, max_pages=None, max_chunks=None,
+                 chunks: list[dict] | None = None):
     """Add another PDF to an existing collection as document `doc_id`, with
     chunk ids "<id_prefix>_<n>". Returns the new chunks.
 
@@ -626,7 +627,9 @@ def add_document(collection, source, doc_id: str, id_prefix: str,
     its chunks already use. Chunks of a pre-M6 index (no doc_id) are first
     labelled DEFAULT_DOC_ID in place (a metadata update: no embedding calls),
     so a search filtered to that document still finds them. Only the new
-    document's chunks are embedded."""
+    document's chunks are embedded. `chunks` (optional) are used instead of
+    extracting and splitting `source` (e.g. one chunk per section); their ids
+    must use id_prefix and their doc_id must be doc_id."""
     _check_document_names(doc_id, id_prefix)
     got = collection.get(include=["metadatas"])
     ids, metas = got.get("ids") or [], got.get("metadatas") or []
@@ -635,8 +638,13 @@ def add_document(collection, source, doc_id: str, id_prefix: str,
         raise ValueError(f"document {doc_id!r} is already in this index")
     if any(i.startswith(f"{id_prefix}_") for i in ids):
         raise ValueError(f"chunk ids with prefix {id_prefix!r} already exist in this index")
-    chunks = _chunks_from_pdf(source, source_name or f"{doc_id}.pdf", doc_id, id_prefix,
-                              max_pages, max_chunks)
+    if chunks is None:
+        chunks = _chunks_from_pdf(source, source_name or f"{doc_id}.pdf", doc_id, id_prefix,
+                                  max_pages, max_chunks)
+    elif any(c.get("doc_id") != doc_id or not str(c.get("id", "")).startswith(f"{id_prefix}_")
+             for c in chunks) or not chunks:
+        raise ValueError(f"chunks must be non-empty, with doc_id {doc_id!r} and ids "
+                         f"'{id_prefix}_<n>'")
     unlabelled = [(i, m) for i, m in zip(ids, metas) if not (m or {}).get("doc_id")]
     if unlabelled:
         collection.update(ids=[i for i, _ in unlabelled],

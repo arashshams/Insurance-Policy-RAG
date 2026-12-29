@@ -98,16 +98,30 @@ SEARCH_TOOL = {
 }
 
 
-def agent_fingerprint() -> str:
+def index_digest(collection) -> str:
+    """Short hash of an index's content (every chunk id and text): changes
+    whenever a document is re-chunked, even if chunk ids are reused."""
+    import hashlib
+
+    got = collection.get(include=["documents"])
+    pairs = sorted(zip(got["ids"], got["documents"]))
+    return hashlib.sha256(json.dumps(pairs).encode("utf-8")).hexdigest()[:12]
+
+
+def agent_fingerprint(collection=None) -> str:
     """Short hash of everything that shapes an agent answer besides the
-    question, index, models, threshold and k: the pipeline's settings, the
-    agent's system message, tool and step limit. The evaluation caches agent
-    answers under it (PLAN.md M6), like pipeline_fingerprint for the pipeline."""
+    question, models, threshold and k: the pipeline's settings, the agent's
+    system message, tool and step limit, and (given a collection) the
+    index's content. The evaluation caches agent answers under it (PLAN.md
+    M6), so re-chunking a document re-asks the questions instead of scoring
+    old answers against new passages."""
     import hashlib
 
     parts = {"pipeline": rp.pipeline_fingerprint(), "system": AGENT_SYSTEM_TEMPLATE,
              "documents": DOCUMENT_DESCRIPTIONS, "tool": SEARCH_TOOL,
              "max_searches": MAX_SEARCHES, "first_search": "question, all documents"}
+    if collection is not None:
+        parts["index"] = index_digest(collection)
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
 

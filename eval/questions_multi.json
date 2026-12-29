@@ -1,12 +1,12 @@
 {
-  "version": "m1.0",
+  "version": "m1.1",
   "created": "2026-12-24",
   "documents": {
     "policy": "the bundled SAMPLE medical policy (app/demo_index)",
     "schedule": "the FICTIONAL Schedule of Benefits for Plan B (data/fictional/schedule_of_benefits.md), written for this project"
   },
   "idk_answer": "I don't know",
-  "description": "Multi-document evaluation set (PLAN.md M6 step 4) for the agent on app/demo_index_multi. Questions need the policy, the fictional Schedule of Benefits, or both; every expected page and evidence phrase names its document, and an answer passes only if, for every document its evidence comes from, it cites a passage holding that evidence. Amounts come from the fictional schedule and are invented. Avoids the one point where the two documents disagree (emergency travel overall maximum: $5 million per incident in the policy, $1,000,000 per trip in the schedule). Evidence phrases are checked against the index by tests/test_multi_eval_set.py. Ground truth drafted from the index text; reviewed by the project owner.",
+  "description": "Multi-document evaluation set (PLAN.md M6 step 4) for the agent on app/demo_index_multi. Questions need the policy, the fictional Schedule of Benefits, or both; every expected page and evidence phrase names its document, and an answer passes only if, for every document its evidence comes from, it cites a passage holding that evidence. Amounts come from the fictional schedule and are invented. Avoids the one point where the two documents disagree (emergency travel overall maximum: $5 million per incident in the policy, $1,000,000 per trip in the schedule). Evidence phrases are checked against the index by tests/test_multi_eval_set.py. Ground truth drafted from the index text; reviewed by the project owner. m1.1 (2026-12-29, after the first agent run): both_07 moves to schedule_only, because the schedule also states the under-70 age limit, so a schedule-only answer is correct (the policy page stays an acceptable source). Questions and reference answers are unchanged.",
   "behaviors": {
     "answer": "Answer from the documents and, for every document the evidence comes from, cite a passage that holds it.",
     "abstain": "Neither document covers the question, or it asks for an action. The system must reply exactly \"I don't know\"."
@@ -95,15 +95,16 @@
     },
     {
       "id": "both_07",
-      "category": "both_docs",
+      "category": "schedule_only",
       "behavior": "answer",
       "question": "How long can a trip be under my emergency medical travel coverage, and who is eligible for it?",
       "expected_sources": [{"doc_id": "policy", "page": 15}, {"doc_id": "schedule", "page": 2}],
       "reference_answer": "Each trip is covered for up to 17 days; longer trips need extended coverage bought before leaving. The benefit is automatically included but only available to insured persons under age 70.",
       "evidence": [
-        {"doc_id": "policy", "page": 15, "text": "only available to those under age 70"},
-        {"doc_id": "schedule", "page": 2, "text": "Period covered per trip 17 days"}
-      ]
+        {"doc_id": "schedule", "page": 2, "text": "Period covered per trip 17 days"},
+        {"doc_id": "schedule", "page": 2, "text": "Available only to insured persons under age 70"}
+      ],
+      "notes": "m1.1: the schedule states both facts; was both_docs in m1.0."
     },
     {
       "id": "both_08",
