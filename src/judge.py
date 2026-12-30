@@ -692,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         args.index = str(ev.MULTI_INDEX if args.agent else ev.DEFAULT_INDEX)
     if args.agent:
         from src import agent as ag
-        mode, fingerprint = "agent", ag.agent_fingerprint()
+        mode, fingerprint = "agent", None  # set once the index is open
     else:
         mode, fingerprint = "pipeline", None
     if not args.sheet and JUDGE_MODEL == rp.GEN_MODEL:
@@ -711,6 +711,8 @@ def main(argv: list[str] | None = None) -> int:
     categories = list(qset.get("categories") or [])
 
     collection = rp.load_persistent_collection(persist_dir=args.index)
+    if args.agent:
+        fingerprint = ag.agent_fingerprint(collection)
     index_label = ev.index_label_for(args.index)
     chunk_texts = {c["id"]: c["text"] for c in es.chunks_from_collection(collection)}
     results_path = Path(args.results) if args.results else ev.results_path_for(questions_path)

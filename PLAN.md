@@ -673,7 +673,19 @@ input (`--agent` for answering, judging and the report; multi caches
 saved and uploaded), `python -m src.judge --agent`, and a TEMPORARY
 nightly schedule (agent on, judge on, 20/20 calls; remove in the step 6
 PR, restoring the manual-only workflow test). The 65-question regression
-through the agent (~100 calls) is decided after these results; (6) compare, decide, ship.
+through the agent (~100 calls) is decided after these results; **First agent run (2026-12-29, runs #40-#47, m1.0): 19/22**; both_docs
+8/9, not_in_plan 2/2, policy_only 3/3, out-of-scope + action refusals
+4/4, false premise 1/1, schedule_only 1/3; judge (judge_v1) 16/16 judged:
+fully correct 94%, fully faithful 100%, hallucination 0%, strict 82%.
+Failures: `both_07` (labelling: the schedule also states the under-70
+rule; m1.1 moves it to schedule_only), `sched_01` (nothing within 0.38,
+nearest 0.402) and `sched_03` (model refused) - page-sized schedule
+chunks mixed every benefit. Fix (branch `m6-schedule-sections`): the
+schedule is chunked one section per chunk at its own headings, each
+chunk starting with its heading path (12 chunks, no tokenizer), and the
+agent's cache fingerprint covers the index content (`index_digest`), so
+the rebuild re-asks all 22 (the nightly schedule stays until done);
+(6) compare, decide, ship.
 
 
 - Multi-document support in the shared pipeline (document id in metadata,
@@ -1064,3 +1076,11 @@ sections. 2–3 resume bullets, describing only what was built.
   questions); step 5 built.** Branch `m6-nightly-agent`: full-eval agent
   mode + temporary nightly schedule, judge `--agent`; tests updated
   (233 pass). After merging, the runs need nothing from the owner.
+- **2026-12-29 — first agent evaluation complete (19/22); fix built.**
+  The session workspace had been reset (repo re-cloned, venv rebuilt).
+  Branch `m6-schedule-sections`: section chunks for the schedule
+  (`multi_index.schedule_chunks`, `add_document(chunks=...)`), eval set
+  m1.1 (both_07), agent fingerprint includes the index content; 3 new
+  tests (236 pass). Owner rebuilds `app/demo_index_multi` (12 embedding
+  calls) and commits it on the branch. gemma answered again (the agent
+  run's judging worked): the judge v2 check can be retried.

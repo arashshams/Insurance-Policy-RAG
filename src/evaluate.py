@@ -704,7 +704,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = "agent" if args.agent else "pipeline"
     if args.agent:
         from src import agent as ag
-        fingerprint = ag.agent_fingerprint()
+        fingerprint = None  # set once the index is open (it covers the index content)
     else:
         fingerprint = rp.pipeline_fingerprint()
 
@@ -747,6 +747,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         collection = rp.load_persistent_collection(persist_dir=args.index)
         index_label = index_label_for(args.index)
+    if args.agent:
+        fingerprint = ag.agent_fingerprint(collection)
     n_chunks = collection.count()
     print(f"Index: {index_label} ({n_chunks} chunks)"
           + (f"; agent {fingerprint}, up to {ag.MAX_SEARCHES} searches" if args.agent else ""))

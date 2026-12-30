@@ -78,12 +78,10 @@ def test_build_adds_only_the_schedule_as_a_second_document(monkeypatch, tmp_path
 
     monkeypatch.setattr(rp, "embed_texts", fake_embed_texts)
     monkeypatch.setattr(rp, "embed_query", lambda text, client=None: _fake_embed(text))
-    monkeypatch.setattr(rp, "chunk_pages", lambda pages, source_name, doc_id, id_prefix: [
-        {"id": f"{id_prefix}_{i}", "text": p["text"], "page": p["page"],
-         "source": source_name, "doc_id": doc_id} for i, p in enumerate(pages)])
     col, chunks = mi.build_multi_index(tmp_path / "single", tmp_path / "multi")
     assert rp.documents_in(col) == ["policy", "schedule"]
-    assert [c["id"] for c in chunks] == ["sched_0", "sched_1"][:len(chunks)] and chunks
+    assert [c["id"] for c in chunks] == [f"sched_{i}" for i in range(len(chunks))]
+    assert len(chunks) == len(mi.schedule_chunks()) > 2  # one per section
     assert embedded == [c["text"] for c in chunks]  # the policy was not re-embedded
     hits = rp.retrieve_top_k(col, "Schedule of Benefits", k=8, threshold=2.0,
                              doc_ids=["schedule"])
@@ -109,3 +107,44 @@ def test_committed_multi_index_holds_the_policy_unchanged_plus_the_schedule():
     assert len(pol["ids"]) == single.count() and pol["documents"] == ref["documents"]
     sched = multi.get(where={"doc_id": "schedule"})
     assert sched["ids"] and all(i.startswith("sched_") for i in sched["ids"])
+
+
+def test_schedule_is_split_into_one_chunk_per_section():
+    chunks = mi.schedule_chunks()
+    heads = [text for _, text in mi.headings_of(mi.SCHEDULE_MD.read_text(encoding="utf-8"))]
+    first = [c["text"].splitlines()[0] for c in chunks]
+    # every chunk starts with its heading path; sections with a body each get one chunk
+    assert all(f.startswith("Schedule of Benefits") for f in first)
+    assert "Schedule of Benefits > 1. Health care benefits > Paramedical services" in first
+    assert "Schedule of Benefits > 2. Dental benefit" in first
+    assert len(chunks) == len(heads) - 1  # "1. Health care benefits" has no body of its own
+    assert all(mi.LABEL_PREFIX not in c["text"] for c in chunks)  # running label dropped
+    dental = next(c for c in chunks if "Dental benefit" in c["text"].splitlines()[0])
+    assert dental["page"] == 2 and "$750" in dental["text"]
+    para = next(c for c in chunks if "Paramedical services" in c["text"].splitlines()[0])
+    assert "$40" in para["text"] and "Hearing aids" not in para["text"]
+
+
+def test_multi_set_evidence_fits_the_section_chunks(tmp_path):
+    # Before the owner rebuilds the committed index: the schedule's evidence
+    # phrases must each sit inside one section chunk.
+    from src import eval_set as es
+
+    qset = es.load_eval_set(REPO_ROOT / "eval" / "questions_multi.json")
+    sched_only = {**qset, "items": [
+        {**i, "evidence": [e for e in i.get("evidence") or [] if e["doc_id"] == "schedule"]}
+        for i in qset["items"]]}
+    chunks = [{"id": c["id"], "page": c["page"], "doc_id": "schedule", "text": c["text"]}
+              for c in mi.schedule_chunks()]
+    assert es.check_evidence_in_chunks(sched_only, chunks) == []
+
+
+def test_agent_cache_follows_the_index_content(tmp_path):
+    from src import agent as ag
+
+    a = _single_index(tmp_path / "a")
+    before = ag.agent_fingerprint(a)
+    assert before == ag.agent_fingerprint(a) and before != ag.agent_fingerprint()
+    a.update(ids=["doc_2"], documents=["Re-chunked text."],
+             embeddings=[_fake_embed("Re-chunked text.")])
+    assert ag.agent_fingerprint(a) != before  # same ids, new text: answers re-asked

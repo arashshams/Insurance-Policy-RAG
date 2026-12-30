@@ -1,4 +1,4 @@
-# Eval set m1.0 — review table
+# Eval set m1.1 — review table
 
 Generated from `eval/questions_multi.json` by `python -m src.eval_set`. Do not edit by hand; edit the JSON and regenerate.
 
@@ -13,15 +13,15 @@ Documents: policy (the bundled SAMPLE medical policy (app/demo_index)), schedule
 
 | Category | Count | Meaning |
 |---|---|---|
-| both_docs | 9 | Needs both documents, usually a policy condition plus a schedule amount. |
-| schedule_only | 3 | Answered by the schedule alone. |
+| both_docs | 8 | Needs both documents, usually a policy condition plus a schedule amount. |
+| schedule_only | 4 | Answered by the schedule alone. |
 | not_in_plan | 2 | The schedule says the benefit is not included in the plan; "I don't know" is wrong. |
 | policy_only | 3 | Answered by the policy alone (controls the single-document pipeline already answers). |
 | near_miss_oos | 2 | Insurance-related, but covered by neither document. |
 | clear_oos | 1 | Unrelated to insurance or the documents. |
 | adversarial | 2 | False premises or requests for actions the assistant must not take. |
 
-## both_docs (9)
+## both_docs (8)
 
 | ID | Question | Expect | Pages | Reference answer | Evidence (page: phrase) | Notes |
 |---|---|---|---|---|---|---|
@@ -31,14 +31,14 @@ Documents: policy (the bundled SAMPLE medical policy (app/demo_index)), schedule
 | both_04 | What is my annual maximum for prescription drugs, and which drugs are reimbursed? | answer | policy p.13, schedule p.2 | 80% of the cost of eligible drugs, up to $1,500 per insured person per benefit year. Only generic drugs and medicines listed in the insurer's formulary are reimbursed, based on the lower of the actual cost or the lowest-cost generic equivalent. | policy p.13: “only reimburse charges for generic drugs and medicines”<br>schedule p.2: “up to an annual maximum of $1,500 per insured person per benefit year” |  |
 | both_05 | How much will I be reimbursed for a crown, and what must I send before the work starts? | answer | policy p.11, schedule p.2 | Crowns are major restorative services: 50% reimbursement, up to $500 per benefit year (separate from the basic-services maximum), with bonded crowns reimbursed at non-bonded fees. Before any work begins you must send x-rays and a treatment plan completed by your dentist. | policy p.11: “you must send us x -rays and a treatment plan completed by your dentist”<br>schedule p.2: “Major restorative services (crowns, bridges) 50% $500” |  |
 | both_06 | When does catastrophic drug coverage start for me in British Columbia, and what does it pay after that? | answer | policy p.14, schedule p.2 | After $5,000 of out-of-pocket prescription drug costs in the benefit year (January 1 to December 31), eligible drugs are covered at 100% until the end of that year, when the threshold starts again. | policy p.14: “This benefit provides 100% coverage for prescription drugs after a threshold”<br>schedule p.2: “the annual prescription drug threshold is $5,000 of out-of-pocket drug costs” |  |
-| both_07 | How long can a trip be under my emergency medical travel coverage, and who is eligible for it? | answer | policy p.15, schedule p.2 | Each trip is covered for up to 17 days; longer trips need extended coverage bought before leaving. The benefit is automatically included but only available to insured persons under age 70. | policy p.15: “only available to those under age 70”<br>schedule p.2: “Period covered per trip 17 days” |  |
 | both_08 | Does my plan pay for a semi-private hospital room, and up to how much? | answer | policy p.14, schedule p.1 | Yes. If you're hospitalized in your home province, it pays room charges above the standard ward rate; Plan B pays the difference between standard ward and semi-private accommodation up to $150 per day, for up to 30 days per benefit year. | policy p.14: “room charges more than the standard ward rate made by a hospital for semi -private room”<br>schedule p.1: “Pays the difference between standard ward and semi-private accommodation, up to $150 per day” |  |
 | both_09 | Is birth control covered under my prescription drug benefit? | answer | policy p.13, schedule p.2 | Yes. The policy excludes birth control only if the Schedule of Benefits excludes it, and Plan B's schedule says birth control is covered. | policy p.13: “birth control (if excluded in the Schedule of Benefits )”<br>schedule p.2: “Birth control is covered (it is not excluded under Plan B)” |  |
 
-## schedule_only (3)
+## schedule_only (4)
 
 | ID | Question | Expect | Pages | Reference answer | Evidence (page: phrase) | Notes |
 |---|---|---|---|---|---|---|
+| both_07 | How long can a trip be under my emergency medical travel coverage, and who is eligible for it? | answer | policy p.15, schedule p.2 | Each trip is covered for up to 17 days; longer trips need extended coverage bought before leaving. The benefit is automatically included but only available to insured persons under age 70. | schedule p.2: “Period covered per trip 17 days”<br>schedule p.2: “Available only to insured persons under age 70” | m1.1: the schedule states both facts; was both_docs in m1.0. |
 | sched_01 | Which plan am I on, and when does it take effect? | answer | schedule p.1 | Plan B (fictional), effective January 1, 2027. | schedule p.1: “Plan B (fictional) Effective date January 1, 2027” |  |
 | sched_02 | How much of a dental cleaning is reimbursed, and up to what yearly amount? | answer | schedule p.2 | Cleanings are basic services: 80% reimbursement, up to $750 per benefit year. | schedule p.2: “Basic services (exams, cleanings, fillings) 80% $750” |  |
 | sched_03 | What is the most I can get back for a single massage therapy visit? | answer | schedule p.1 | Up to $40 per visit (paramedical services, 80% of eligible charges, within $500 per practitioner type per benefit year). | schedule p.1: “A visit is reimbursed up to $40” |  |
